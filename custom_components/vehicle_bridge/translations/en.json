@@ -1,0 +1,19 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Add vehicle",
+        "description": "Start with the offline demo. Real vehicle data requires a valid, authorized read-only query. Direct account login is not available in this experimental version.",
+        "data": {"brand": "Vehicle brand", "mode": "Data source"}
+      },
+      "authorized_query": {
+        "title": "Read-only query",
+        "description": "Paste only an authorized query JSON (method, url, headers, body) obtained locally. Do not share it in chat or GitHub. Submitting enables periodic cloud reads to the fixed status endpoint. Authorization is stored in the local HA configuration; protect backups.",
+        "data": {"request": "Authorized query JSON (single line)", "interval": "Poll interval (minutes)", "verified_wgs84": "I have verified coordinates are WGS84 (otherwise do not create a tracker)"}
+      }
+    },
+    "error": {"invalid_request": "Invalid or disallowed read-only request."},
+    "abort": {"already_configured": "This brand and mode have already been configured.", "wrong_vehicle": "Reconfiguration cannot change brand or mode; add another vehicle.", "reconfigure_successful": "Configuration updated."}
+  },
+  "selector": {"brand": {"options": {"geely": "Geely Xingyuan", "chery": "Chery Tiggo"}}, "mode": {"options": {"demo": "Offline demo (no vehicle calls)", "live": "Authorized read-only query"}}}
+}
