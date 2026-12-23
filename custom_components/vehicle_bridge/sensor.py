@@ -20,7 +20,7 @@ class VehicleSensor(VehicleEntity, SensorEntity):
         super().__init__(coordinator, key)
         name, unit, device_class = FIELDS[key]
         self._attr_name = name
-        self._attr_native_unit_of_measurement = unit
+        self._attr_native_unit_of_measurement = "%" if key == "fuel" and coordinator.entry.data["mode"] == "chery_sdk" else unit
         self._attr_device_class = SensorDeviceClass(device_class) if device_class else None
 
     @property

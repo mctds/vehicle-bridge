@@ -70,3 +70,18 @@ DEMO={
  'geely':{'code':0,'data':{'vehicleBatteryStatus':{'chargeLevel':78},'basicVehicleStatus':{'distanceToEmptyOnBatteryOnly':326,'odometer':12840},'vehicleDoorCoverStatus':{'doorLockStatusDriver':'2'}}},
  'chery':{'resultCode':0,'data':{'mileageSurplus':482,'odometer':28315,'oilSurplus':43,'leftFrontTyrekPa':234,'rightFrontTyrekPa':236,'leftRearTyrekPa':240,'rightRearTyrekPa':239,'doorLock':1,'frontLeftDoor':0,'frontRightDoor':0,'lat':30.123,'lon':104.123}}
 }
+
+def decode_chery_sdk(raw, location=False):
+    """Map Chery App current NTSP/DTSP fields; don't guess coordinate systems."""
+    if not isinstance(raw, dict):
+        raise ValueError("invalid status")
+    result = decode("chery", {"resultCode": 0, "data": raw}, location=location,
+                    coordinate="wgs84" if location else "unknown")
+    fuel = number(raw.get("oilSurplus"), 0, 100)
+    if fuel is None:
+        result.pop("fuel", None)
+    else:
+        result["fuel"] = fuel
+    if set(result) <= {"source_time", "fetched_time"}:
+        raise ValueError("no validated vehicle status")
+    return result

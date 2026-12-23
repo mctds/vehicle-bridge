@@ -3,17 +3,72 @@
     "step": {
       "user": {
         "title": "Add vehicle",
-        "description": "Start with the offline demo. Real vehicle data requires a valid, authorized read-only query. Direct account login is not available in this experimental version.",
-        "data": {"brand": "Vehicle brand", "mode": "Data source"}
+        "description": "Select demo, an authorized query, or Chery App account login. Direct Geely login is not available yet. Real cloud data is experimental.",
+        "data": {
+          "brand": "Vehicle brand",
+          "mode": "Data source"
+        }
       },
       "authorized_query": {
         "title": "Read-only query",
         "description": "Paste only an authorized query JSON (method, url, headers, body) obtained locally. Do not share it in chat or GitHub. Submitting enables periodic cloud reads to the fixed status endpoint. Authorization is stored in the local HA configuration; protect backups.",
-        "data": {"request": "Authorized query JSON (single line)", "interval": "Poll interval (minutes)", "verified_wgs84": "I have verified coordinates are WGS84 (otherwise do not create a tracker)"}
+        "data": {
+          "request": "Authorized query JSON (single line)",
+          "interval": "Poll interval (minutes)",
+          "verified_wgs84": "I have verified coordinates are WGS84 (otherwise do not create a tracker)"
+        }
+      },
+      "chery_account": {
+        "title": "Chery App account (read-only beta)",
+        "description": "Use your own linked Chery App account. Password is used once and never stored; phone and session tokens stay in local HA configuration. Other App sessions may be affected. An account password (not a vehicle PIN) is required. Additional verification is not bypassed.",
+        "data": {
+          "phone": "Registered phone",
+          "password": "Account password"
+        }
+      },
+      "chery_vehicle": {
+        "title": "Select linked vehicle",
+        "description": "Read only the vehicle returned by the authenticated account. Location stays off unless WGS84 coordinates are independently verified.",
+        "data": {
+          "vehicle": "Vehicle (last 4 VIN digits)",
+          "interval": "Poll interval (minutes)",
+          "verified_wgs84": "WGS84 independently verified"
+        }
       }
     },
-    "error": {"invalid_request": "Invalid or disallowed read-only request."},
-    "abort": {"already_configured": "This brand and mode have already been configured.", "wrong_vehicle": "Reconfiguration cannot change brand or mode; add another vehicle.", "reconfigure_successful": "Configuration updated."}
+    "error": {
+      "invalid_request": "Invalid or disallowed read-only request.",
+      "invalid_phone": "Enter an 11-digit phone",
+      "invalid_password": "Invalid password",
+      "login_cooldown": "Login cooldown; wait before retrying",
+      "invalid_vehicle": "Select a returned vehicle"
+    },
+    "abort": {
+      "already_configured": "This brand and mode have already been configured.",
+      "wrong_vehicle": "Reconfiguration cannot change brand or mode; add another vehicle.",
+      "reconfigure_successful": "Configuration updated.",
+      "chery_only": "Chery only; direct Geely login is not available.",
+      "duplicate_real_vehicle": "Another Chery live-data source exists. Do not poll the same vehicle twice.",
+      "unsupported_chery_vehicle": "No linked NTSP/DTSP vehicle found. Account or vehicle may be unsupported.",
+      "chery_auth_failed": "Chery login not confirmed; code {code}. Check official App; no automatic retry.",
+      "chery_rate_limit": "Rate limited; stopped.",
+      "chery_network_failed": "Network/TLS failure; stopped.",
+      "chery_sdk_failed": "SDK installation, source or authentication structure failed validation; stopped."
+    }
   },
-  "selector": {"brand": {"options": {"geely": "Geely Xingyuan", "chery": "Chery Tiggo"}}, "mode": {"options": {"demo": "Offline demo (no vehicle calls)", "live": "Authorized read-only query"}}}
+  "selector": {
+    "brand": {
+      "options": {
+        "geely": "Geely Xingyuan",
+        "chery": "Chery Tiggo"
+      }
+    },
+    "mode": {
+      "options": {
+        "demo": "Offline demo (no vehicle calls)",
+        "live": "Authorized read-only query",
+        "chery_sdk": "Chery App account login (experimental)"
+      }
+    }
+  }
 }

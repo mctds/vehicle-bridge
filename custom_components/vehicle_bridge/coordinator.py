@@ -7,7 +7,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import DEFAULT_INTERVAL, MIN_INTERVAL
-from .model import DEMO, decode
+from .model import DEMO, decode, decode_chery_sdk
+from .chery_sdk import query_chery_sdk
 from .transport import NetworkError, Rejected, TooMany, query
 
 _LOGGER = logging.getLogger(__name__)
@@ -45,11 +46,22 @@ class VehicleCoordinator(DataUpdateCoordinator):
         # HA 的手动刷新和 Core 重启也不能绕过请求频率限制。
         self._save(last_attempt=now)
         try:
-            payload = await self.hass.async_add_executor_job(query, self.brand, data["request"])
-            if ("code" if self.brand == "geely" else "resultCode") not in payload:
-                raise Rejected("缺少已知响应状态码")
-            result = decode(self.brand, payload, location=self.location,
-                            coordinate="wgs84" if self.location else "unknown")
+            if data["mode"] == "chery_sdk":
+                try:
+                    response = await self.hass.async_add_executor_job(query_chery_sdk, data["session"], data["vin"], data["protocol"])
+                except Exception:
+                    raise Rejected("SDK 载入或来源核验失败") from None
+                if response.session and response.session != data["session"]:
+                    self._save(session=response.session)
+                if response.error:
+                    raise response.error
+                result = decode_chery_sdk(response.state, location=self.location)
+            else:
+                payload = await self.hass.async_add_executor_job(query, self.brand, data["request"])
+                if ("code" if self.brand == "geely" else "resultCode") not in payload:
+                    raise Rejected("缺少已知响应状态码")
+                result = decode(self.brand, payload, location=self.location,
+                                coordinate="wgs84" if self.location else "unknown")
         except TooMany:
             self._save(retry_after=now + 3600)
             raise UpdateFailed("车企限流，至少暂停一小时。") from None

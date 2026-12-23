@@ -1,12 +1,16 @@
 {
   "domain": "vehicle_bridge",
   "name": "Vehicle Bridge 双车车况（实验版）",
-  "codeowners": ["@mctds"],
+  "codeowners": [
+    "@mctds"
+  ],
   "config_flow": true,
   "documentation": "https://github.com/mctds/vehicle-bridge",
   "integration_type": "device",
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/mctds/vehicle-bridge/issues",
-  "requirements": [],
-  "version": "0.2.0"
+  "requirements": [
+    "chery-vehicle-sdk @ https://github.com/q10283245/chery-cloud-sdk/archive/3d699805c94abed0b42eb2e20bd9855fb22baea4.zip#subdirectory=python"
+  ],
+  "version": "0.3.0b1"
 }
