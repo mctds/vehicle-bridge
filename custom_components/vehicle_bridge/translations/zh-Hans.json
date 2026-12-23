@@ -1,0 +1,19 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "添加车辆",
+        "description": "建议先选离线演示，验证 HA 实体。真实车况需要您已经合法取得的只读查询；当前版不支持车主账号直接登录。",
+        "data": {"brand": "车辆品牌", "mode": "数据来源"}
+      },
+      "authorized_query": {
+        "title": "配置只读车况",
+        "description": "只粘贴您在本地合法取得的授权查询 JSON（method、url、headers、body）；不要发送到聊天或 GitHub。确认后 HA 会定时查询固定车况接口，不执行远程控制。授权仅保存在 HA 本地配置；备份也需保密。",
+        "data": {"request": "授权查询 JSON（单行）", "interval": "查询间隔（分钟）", "verified_wgs84": "我已独立确认位置坐标为 WGS84（否则不生成位置实体）"}
+      }
+    },
+    "error": {"invalid_request": "查询格式或只读接口不符合安全检查。"},
+    "abort": {"already_configured": "该品牌及模式已添加。", "wrong_vehicle": "重新配置不能改变车辆品牌或模式；请添加另一车辆。", "reconfigure_successful": "已更新配置。"}
+  },
+  "selector": {"brand": {"options": {"geely": "吉利星愿", "chery": "奇瑞瑞虎"}}, "mode": {"options": {"demo": "离线演示（不访问车辆）", "live": "授权只读查询（需有效授权）"}}}
+}
