@@ -1,0 +1,12 @@
+{
+  "domain": "vehicle_bridge",
+  "name": "Vehicle Bridge 双车车况（实验版）",
+  "codeowners": ["@mctds"],
+  "config_flow": true,
+  "documentation": "https://github.com/mctds/vehicle-bridge",
+  "integration_type": "device",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/mctds/vehicle-bridge/issues",
+  "requirements": [],
+  "version": "0.2.0"
+}

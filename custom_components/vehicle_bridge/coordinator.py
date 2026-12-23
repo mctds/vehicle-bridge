@@ -1,0 +1,61 @@
+"""One async coordinator per vehicle, no MQTT or background server."""
+from datetime import datetime, timedelta, timezone
+import logging
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+
+from .const import DEFAULT_INTERVAL, MIN_INTERVAL
+from .model import DEMO, decode
+from .transport import NetworkError, Rejected, TooMany, query
+
+_LOGGER = logging.getLogger(__name__)
+
+class VehicleCoordinator(DataUpdateCoordinator):
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry):
+        self.entry = entry
+        self.brand = entry.data["brand"]
+        self.demo = entry.data["mode"] == "demo"
+        self.location = (
+            not self.demo and self.brand == "chery"
+            and entry.data.get("verified_wgs84", False) is True
+        )
+        interval = max(MIN_INTERVAL, min(1440, int(entry.data.get("interval", DEFAULT_INTERVAL))))
+        self.interval_seconds = interval * 60
+        super().__init__(hass, _LOGGER, name="Vehicle Bridge", config_entry=entry,
+                         update_interval=timedelta(minutes=interval))
+
+    def _save(self, **changes):
+        self.hass.config_entries.async_update_entry(self.entry, data={**self.entry.data, **changes})
+
+    async def _async_update_data(self):
+        if self.demo:
+            return decode(self.brand, DEMO[self.brand])
+        data = self.entry.data
+        if data.get("paused"):
+            raise UpdateFailed("授权已停止，请在集成菜单重新配置。")
+        now = datetime.now(timezone.utc).timestamp()
+        if data.get("retry_after", 0) > now:
+            raise UpdateFailed("车企限流，等待冷却时间结束。")
+        if data.get("last_attempt", 0) + self.interval_seconds > now:
+            if self.last_update_success and self.data:
+                return self.data
+            raise UpdateFailed("最小查询间隔内，等待下一次刷新。")
+        # HA 的手动刷新和 Core 重启也不能绕过请求频率限制。
+        self._save(last_attempt=now)
+        try:
+            payload = await self.hass.async_add_executor_job(query, self.brand, data["request"])
+            if ("code" if self.brand == "geely" else "resultCode") not in payload:
+                raise Rejected("缺少已知响应状态码")
+            result = decode(self.brand, payload, location=self.location,
+                            coordinate="wgs84" if self.location else "unknown")
+        except TooMany:
+            self._save(retry_after=now + 3600)
+            raise UpdateFailed("车企限流，至少暂停一小时。") from None
+        except (Rejected, ValueError, KeyError):
+            self._save(paused=True)
+            raise UpdateFailed("授权或数据结构不匹配，读取已停止；请重新配置。") from None
+        except NetworkError:
+            raise UpdateFailed("网络或证书异常，等待下一次刷新。") from None
+        return result
