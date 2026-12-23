@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.env
+.venv/
+*.log
+/data/
+*.db
+*.sqlite*
+state.json
+*.har
+*credentials*.json
+*token*.json
