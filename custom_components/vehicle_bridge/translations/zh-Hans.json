@@ -3,17 +3,72 @@
     "step": {
       "user": {
         "title": "添加车辆",
-        "description": "建议先选离线演示，验证 HA 实体。真实车况需要您已经合法取得的只读查询；当前版不支持车主账号直接登录。",
-        "data": {"brand": "车辆品牌", "mode": "数据来源"}
+        "description": "选择离线演示、已授权读取，或奇瑞汽车 App 账号登录。吉利直接登录尚未验证。真实云端数据仍为实验功能。",
+        "data": {
+          "brand": "车辆品牌",
+          "mode": "数据来源"
+        }
       },
       "authorized_query": {
         "title": "配置只读车况",
         "description": "只粘贴您在本地合法取得的授权查询 JSON（method、url、headers、body）；不要发送到聊天或 GitHub。确认后 HA 会定时查询固定车况接口，不执行远程控制。授权仅保存在 HA 本地配置；备份也需保密。",
-        "data": {"request": "授权查询 JSON（单行）", "interval": "查询间隔（分钟）", "verified_wgs84": "我已独立确认位置坐标为 WGS84（否则不生成位置实体）"}
+        "data": {
+          "request": "授权查询 JSON（单行）",
+          "interval": "查询间隔（分钟）",
+          "verified_wgs84": "我已独立确认位置坐标为 WGS84（否则不生成位置实体）"
+        }
+      },
+      "chery_account": {
+        "title": "奇瑞汽车账号（只读实验）",
+        "description": "仅输入您自己已绑定车辆的奇瑞汽车 App 账号。密码仅用于一次登录，不保存；手机号、会话 Token 保存在本地 HA 配置中。可能影响 App 登录状态。账号必须已设置登录密码（不是车控 PIN）。不支持要求额外验证的账号；不会绕过验证。",
+        "data": {
+          "phone": "奇瑞账号手机号",
+          "password": "奇瑞账号登录密码"
+        }
+      },
+      "chery_vehicle": {
+        "title": "选择本人绑定车辆",
+        "description": "只读取刚才账号返回的车辆。定位默认关闭，除非已经独立确认经纬度为 WGS84。",
+        "data": {
+          "vehicle": "车辆（VIN 后四位）",
+          "interval": "查询间隔（分钟）",
+          "verified_wgs84": "确认位置坐标为 WGS84"
+        }
       }
     },
-    "error": {"invalid_request": "查询格式或只读接口不符合安全检查。"},
-    "abort": {"already_configured": "该品牌及模式已添加。", "wrong_vehicle": "重新配置不能改变车辆品牌或模式；请添加另一车辆。", "reconfigure_successful": "已更新配置。"}
+    "error": {
+      "invalid_request": "查询格式或只读接口不符合安全检查。",
+      "invalid_phone": "请输入11位手机号",
+      "invalid_password": "密码格式错误",
+      "login_cooldown": "登录过于频繁，请稍后再试",
+      "invalid_vehicle": "请选择返回的车辆"
+    },
+    "abort": {
+      "already_configured": "该品牌及模式已添加。",
+      "wrong_vehicle": "重新配置不能改变车辆品牌或模式；请添加另一车辆。",
+      "reconfigure_successful": "已更新配置。",
+      "chery_only": "该模式仅支持奇瑞；吉利直接登录还未验证。",
+      "duplicate_real_vehicle": "已有奇瑞真实数据源；请勿同时轮询同一辆车。",
+      "unsupported_chery_vehicle": "没有返回已绑定的 NTSP/DTSP 车辆；此车型或账号可能不兼容。",
+      "chery_auth_failed": "奇瑞服务未确认登录，结果码 {code}。请核对官方 App；不会自动重试。",
+      "chery_rate_limit": "车企限流，停止尝试。",
+      "chery_network_failed": "网络或证书异常，停止尝试。",
+      "chery_sdk_failed": "SDK 安装、来源或认证结构未通过校验，停止。"
+    }
   },
-  "selector": {"brand": {"options": {"geely": "吉利星愿", "chery": "奇瑞瑞虎"}}, "mode": {"options": {"demo": "离线演示（不访问车辆）", "live": "授权只读查询（需有效授权）"}}}
+  "selector": {
+    "brand": {
+      "options": {
+        "geely": "吉利星愿",
+        "chery": "奇瑞瑞虎"
+      }
+    },
+    "mode": {
+      "options": {
+        "demo": "离线演示（不访问车辆）",
+        "live": "授权只读查询（需有效授权）",
+        "chery_sdk": "奇瑞汽车账号登录（实验）"
+      }
+    }
+  }
 }
