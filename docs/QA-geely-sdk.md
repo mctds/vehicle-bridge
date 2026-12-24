@@ -17,3 +17,8 @@
 ## 测试和剩余验证
 
 采用 HA Core 2026.12.0、Python 3.14 与合成 HTTP 请求/响应。覆盖固定参数只读解析及哈希检查、真实挑战失败阻止 SMS、登录/绑定车、严格 local 查询、轮换 token 保存、拒绝其他车辆/路径、真实 HA config flow、原生传感器及查询间隔、单次 CAPTCHA capability 与同源约束、全部奇瑞与旧模式回归。厂商实车尚未发起请求；不能保证 Android 旧客户端兼容 2026 款星愿或验证码组件在实际 HA 域名中运行。未验证 GPS/胎压不会硬编。等待车主在自己的 HA 内测试。
+
+
+## 0.4.0b2 follow-up
+
+User reached the CAPTCHA pending state, establishing that initial pinned-source load and config fetch succeeded on their HA. The translated Markdown link was absent. Changed to native HA external step with absolute local HA URL and a flow-bound one-use callback; only after HA external-done is the official proof validated and SMS requested. Added regression verifying the actual flow result types, callback binding, and no premature SMS. No real account used in tests.
