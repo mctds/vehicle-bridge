@@ -213,9 +213,47 @@ async def test_options_without_relogin_and_private_coordinates(hass):
         assert flow["type"]==FlowResultType.FORM
         assert flow["description_placeholders"]["coordinate_sample"]=="30.123000, 104.123000"
         with patch("custom_components.vehicle_bridge.config_flow.login_chery") as login:
-            result=await hass.config_entries.options.async_configure(flow["flow_id"],{"interval":45,"verified_wgs84":False})
+            result=await hass.config_entries.options.async_configure(flow["flow_id"],{"interval":45,"coordinate_mode":"off","online_encoding":"unverified"})
             assert result["type"]==FlowResultType.CREATE_ENTRY
             await hass.async_block_till_done()
             assert not login.called
         assert query.call_count==1
         assert entry.options["interval"]==45
+
+
+def test_location_conversion_and_online_mapping():
+    from custom_components.vehicle_bridge.coordinate import wgs2gcj
+    from custom_components.vehicle_bridge.model import decode_chery_sdk
+    # Synthetic known point round-trip; never use an owner's actual location.
+    raw_lat, raw_lon = wgs2gcj(31.2, 121.5)
+    sample = {**RAW, "lat": raw_lat, "lon": raw_lon, "online":"0"}
+    result=decode_chery_sdk(sample, location=True, coordinate="gcj02", online_encoding="0_offline")
+    assert abs(result["position"]["latitude"] - 31.2) < 0.000002
+    assert abs(result["position"]["longitude"] - 121.5) < 0.000002
+    assert result["online"] == "离线"
+    assert decode_chery_sdk({**sample,"online":"1"},online_encoding="0_offline")["online"] == "在线"
+    assert decode_chery_sdk(sample,online_encoding="0_online")["online"] == "在线"
+    assert "online" not in decode_chery_sdk(sample)
+    assert "position" not in decode_chery_sdk(sample)
+    assert "position" not in decode_chery_sdk({**sample,"lat":0},location=True,coordinate="gcj02")
+    assert "position" not in decode_chery_sdk(sample,location=True,coordinate="unknown")
+
+@pytest.mark.asyncio
+async def test_native_gcj_tracker_and_numeric_online(hass):
+    from pytest_homeassistant.common import MockConfigEntry
+    from custom_components.vehicle_bridge.coordinate import wgs2gcj
+    lat, lon = wgs2gcj(31.2, 121.5)
+    entry=MockConfigEntry(domain=DOMAIN,unique_id="chery_chery_sdk",title="Chery",
+        data={"brand":"chery","mode":"chery_sdk","vin":VIN,"protocol":"1","session":SESSION,"interval":30},
+        options={"coordinate_mode":"gcj02","online_encoding":"0_offline","interval":30})
+    entry.add_to_hass(hass)
+    with patch("custom_components.vehicle_bridge.coordinator.query_chery_sdk",
+               return_value=PollResult(state={**RAW,"lat":lat,"lon":lon,"online":"1"},session=SESSION)) as query:
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        tracker=hass.states.async_all("device_tracker")
+        assert len(tracker)==1
+        assert abs(tracker[0].attributes["latitude"]-31.2)<0.000002
+        assert abs(tracker[0].attributes["longitude"]-121.5)<0.000002
+        assert any(s.state=="在线" for s in hass.states.async_all("sensor"))
+        assert query.call_count==1
