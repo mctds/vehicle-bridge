@@ -385,6 +385,13 @@ class VehicleBridgeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             # Complete replacement so old sensitive queries are removed, not merged.
             if data["mode"] == "chery_sdk":
                 opts = {**self._editing.options, **{k:data[k] for k in ("interval","coordinate_mode","online_encoding","debug_until")}}
+                # A new explicit account login must not silently authorize an
+                # account write. Preserve today's attempt only for the same account.
+                old_session = self._editing.data.get("session", {})
+                same_account = old_session.get("phone") == data.get("session", {}).get("phone")
+                data.update(checkin_auto=False, checkin_validated=False,
+                    checkin_day=self._editing.data.get("checkin_day") if same_account else None,
+                    checkin_result=self._editing.data.get("checkin_result", "尚未签到") if same_account else "尚未签到")
                 snapshot = data.get("last_snapshot", {})
                 if isinstance(snapshot, dict) and isinstance(snapshot.get("values"), dict):
                     values = dict(snapshot["values"])

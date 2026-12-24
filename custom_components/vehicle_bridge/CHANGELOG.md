@@ -1,3 +1,9 @@
+## 0.4.0b8 (pre-release)
+
+- Add one explicit Chery account daily check-in button and a separate opt-in automatic switch (off by default; after a successful manual request and owner verification).
+- Sign-in once per account per China calendar day; persist attempt before I/O, no retry after uncertain result; 09:00 China time, no wake/control, no changes to vehicle polling or Geely auth.
+- Use existing authorized App session and pinned SDK crypto; one exact OEM HTTPS route and fixed event only, no new credentials, profile reads, third-party service, redirects or token refresh. No other reward tasks. Real account check-in unverified.
+
 ## 0.4.0b3
 
 - Follow the original Android account flow: one normal refresh after successful SMS login before listing bound vehicles.

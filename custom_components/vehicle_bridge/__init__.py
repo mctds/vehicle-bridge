@@ -5,7 +5,7 @@ from homeassistant.core import HomeAssistant
 
 from .coordinator import VehicleCoordinator
 
-PLATFORMS = [Platform.SENSOR, Platform.DEVICE_TRACKER]
+PLATFORMS = [Platform.SENSOR, Platform.DEVICE_TRACKER, Platform.BUTTON, Platform.SWITCH]
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator = VehicleCoordinator(hass, entry)
