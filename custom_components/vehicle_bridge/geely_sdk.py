@@ -44,7 +44,8 @@ SAFE = re.compile(r"[\x21-\x7e]{1,16000}")
 PROOF_KEYS = {"lot_number", "captcha_output", "pass_token", "gen_time"}
 
 class GeelyError(Rejected):
-    def __init__(self, stage, code=None):
+    def __init__(self, stage, code=None, diagnostic=None):
+        self.diagnostic = diagnostic
         self.stage = stage if isinstance(stage,str) and re.fullmatch(r"[A-Za-z0-9_]{1,40}",stage) else "unknown"
         self.code = str(code) if code is not None and re.fullmatch(r"[A-Za-z0-9_]{1,12}", str(code)) else "unknown"
         super().__init__("吉利银河认证或车况读取未确认")
@@ -90,9 +91,80 @@ def _response_error(response):
         for label, markers in categories:
             if any(marker in msg for marker in markers): return label
         return "fail"
-    if re.fullmatch(r"(?:[A-Za-z][0-9]{3,8}|[0-9]{1,6}|unknown)",code):
-        return code
-    return "unknown"
+    return _safe_business_code(code) or "unknown"
+
+# Only fixed field names, code shapes, and fixed phrases are surfaced.
+# Even an adversarial failure response cannot insert arbitrary server text
+# into the HA form or logs.
+_ERROR_TEXT_FIELDS=("msg","message","errorMsg","errorMessage","error_description","reason","description","detail","desc","errMsg","error_description")
+_ERROR_CODE_FIELDS=("code","errorCode","error_code","errCode","bizCode","businessCode","subCode","resultCode","statusCode","error")
+_ERROR_CONTAINERS=("data","error","result","details","detail")
+_ERROR_PHRASES=(
+    "验证码校验失败","验证码验证失败","短信验证码","验证码错误","验证码不正确",
+    "验证码无效","验证码失效","验证码过期","验证码已过期","验证码已失效","验证码已使用",
+    "验证码不匹配","验证码不能为空","验证码校验","图形验证码","验证码未通过","人机验证",
+    "请重新获取验证码","请重新登录","请重新验证","会话失效","会话过期","登录失效",
+    "登录失败","登录异常","认证失败","授权失败","验证失败","鉴权失败",
+    "设备认证失败","设备校验失败","设备未注册","设备异常","设备信息","设备不匹配",
+    "设备环境异常","客户端版本","版本过低","版本不支持","请升级","升级客户端",
+    "请联系管理员","请联系客服","请使用官方客户端","客户端异常","参数错误","参数缺失",
+    "签名错误","签名无效","签名校验失败","账号异常","账号不存在","账号未注册",
+    "账号被锁定","账号冻结","账户状态异常","账号或密码错误","密码错误","未注册",
+    "请求太频繁","操作频繁","频繁","次数过多","次数限制","限流","稍后再试",
+    "风控","安全校验","风险","禁止登录","拒绝访问","访问受限","无权限","权限不足",
+    "服务异常","系统异常","网络异常","业务处理失败","操作失败","请求失败","失败",
+    "verification code expired","invalid verification code","incorrect verification code",
+    "verification code mismatch","invalid session","session expired","login failed",
+    "authentication failed","unauthorized","forbidden","risk control","too many requests",
+    "rate limit","invalid signature","invalid parameter","missing parameter","app version",
+    "unsupported client","device not registered","device verification failed","upgrade app",
+    "account locked","service unavailable","network error","failed","fail",
+)
+
+def _safe_business_code(value):
+    if isinstance(value,(str,int)) and not isinstance(value,bool):
+        code=str(value)
+        if code.lower() in ("fail","failed","failure","error","success","unknown"):
+            return code.lower()
+        if re.fullmatch(r"(?:[A-Z]{1,3}[0-9]{3,6}|[0-9]{1,5})",code):
+            return code
+    return None
+
+def _response_diagnostic(response,profile):
+    if not isinstance(response,dict):
+        return "HTTP 200｜响应不是 JSON 对象"
+    # Depth bound; traverse only explicitly named error envelopes, not any
+    # arbitrary data fields or arrays which may contain user information.
+    envelopes=[("top",response)]
+    for key in _ERROR_CONTAINERS:
+        item=response.get(key)
+        if isinstance(item,dict):
+            envelopes.append((key,item))
+            for child in _ERROR_CONTAINERS:
+                sub=item.get(child)
+                if isinstance(sub,dict):
+                    envelopes.append((key+"."+child,sub))
+    codes=[]; fragments=[]; fields=[]; text_present=False
+    for loc,env in envelopes:
+        for key in _ERROR_CODE_FIELDS:
+            value=_safe_business_code(env.get(key))
+            if value and value not in codes: codes.append(value)
+        for key in _ERROR_TEXT_FIELDS:
+            value=env.get(key)
+            if not isinstance(value,str) or not value.strip(): continue
+            text_present=True
+            field=loc+"."+key
+            if field not in fields: fields.append(field)
+            msg=value[:512].lower()
+            for phrase in _ERROR_PHRASES:
+                if phrase in msg and phrase not in fragments:
+                    if not any(phrase in existing for existing in fragments): fragments.append(phrase)
+    profile_name="中心授权候选" if profile==EVSE_PROFILE else "原安卓授权"
+    code_text=" / ".join(codes[:5]) or "无"
+    phrase_text=" / ".join(fragments[:6]) or ("服务器有文本，未识别安全短语" if text_present else "未返回可识别的失败说明")
+    field_text=", ".join(fields[:4]) or "无"
+    return f"HTTP 200｜协议={profile_name}｜业务码={code_text}｜说明={phrase_text}｜错误字段={field_text}"
+
 
 def _read(request, opener, limit=1024*1024):
     try:
@@ -297,7 +369,8 @@ class GeelyClient:
         except (ValueError,UnicodeError):
             raise GeelyError(route.rsplit("/",1)[-1],"bad_response") from None
         if not isinstance(response,dict) or str(response.get("code")).lower() not in ("0","success"):
-            raise GeelyError(route.rsplit("/",1)[-1],_response_error(response))
+            raise GeelyError(route.rsplit("/",1)[-1],_response_error(response),
+                             diagnostic=_response_diagnostic(response,self.params.get("profile")) if route==LOGIN else None)
         return response.get("data")
 
     def captcha_config(self):

@@ -65,6 +65,13 @@
           "interval": "Normal poll interval (minutes)",
           "debug_enabled": "10-minute debug mode (expires after 30 minutes)"
         }
+      },
+      "geely_failure": {
+        "title": "SMS authentication diagnostic",
+        "description": "Login stopped; no retry. Only report the redacted diagnostic below. Submit closes this page.",
+        "data": {
+          "diagnostic": "Redacted server diagnostic"
+        }
       }
     },
     "error": {
@@ -94,7 +101,8 @@
       "geely_sms_expired": "SMS verification expired; start again later.",
       "geely_rate_limit": "Galaxy service rate limited; stopped.",
       "geely_url_unavailable": "No reachable Home Assistant URL configured. Set it in Settings → System → Network.",
-      "geely_captcha_expired": "Captcha link expired or proof not received. Start again later."
+      "geely_captcha_expired": "Captcha link expired or proof not received. Start again later.",
+      "geely_diagnostic_done": "Diagnostic closed. No new request was sent."
     }
   },
   "selector": {
