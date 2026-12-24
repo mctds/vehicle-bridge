@@ -28,7 +28,7 @@
       },
       "chery_vehicle": {
         "title": "Select linked vehicle",
-        "description": "Read only the vehicle returned by the authenticated account. Location stays off unless WGS84 coordinates are independently verified.",
+        "description": "Read the linked vehicle cloud snapshot every 30 minutes by default, without waking the vehicle. Leave location off until the coordinate system is independently verified.",
         "data": {
           "vehicle": "Vehicle (last 4 VIN digits)",
           "interval": "Poll interval (minutes)",
@@ -40,7 +40,7 @@
       "invalid_request": "Invalid or disallowed read-only request.",
       "invalid_phone": "Enter an 11-digit phone",
       "invalid_password": "Invalid password",
-      "login_cooldown": "Login cooldown; wait before retrying",
+      "login_cooldown": "Wait at least 60 seconds between attempts; maximum three in ten minutes.",
       "invalid_vehicle": "Select a returned vehicle"
     },
     "abort": {
@@ -69,6 +69,21 @@
         "live": "Authorized read-only query",
         "chery_sdk": "Chery App account login (experimental)"
       }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Vehicle settings",
+        "description": "Local preview of last retrieved raw coordinates: {coordinate_sample} (latitude, longitude, unknown datum). Verify independently before enabling location. Do not share coordinates. Settings do not trigger a new login or bypass the minimum 30-minute read interval.",
+        "data": {
+          "interval": "Poll interval (minutes)",
+          "verified_wgs84": "Coordinates independently verified as WGS84; enable map tracker"
+        }
+      }
+    },
+    "abort": {
+      "demo_options_unavailable": "Offline demo needs no query settings."
     }
   }
 }

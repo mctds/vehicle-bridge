@@ -28,7 +28,7 @@
       },
       "chery_vehicle": {
         "title": "选择本人绑定车辆",
-        "description": "只读取刚才账号返回的车辆。定位默认关闭，除非已经独立确认经纬度为 WGS84。",
+        "description": "只读取已绑定车辆。默认每30分钟查询一次云端快照，不唤醒车辆。经纬度坐标系未核实前不要启用定位。",
         "data": {
           "vehicle": "车辆（VIN 后四位）",
           "interval": "查询间隔（分钟）",
@@ -40,7 +40,7 @@
       "invalid_request": "查询格式或只读接口不符合安全检查。",
       "invalid_phone": "请输入11位手机号",
       "invalid_password": "密码格式错误",
-      "login_cooldown": "登录过于频繁，请稍后再试",
+      "login_cooldown": "登录过于频繁：每次至少间隔60秒，10分钟最多3次。",
       "invalid_vehicle": "请选择返回的车辆"
     },
     "abort": {
@@ -69,6 +69,21 @@
         "live": "授权只读查询（需有效授权）",
         "chery_sdk": "奇瑞汽车账号登录（实验）"
       }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "车辆查询设置",
+        "description": "只在本地查看上次查询的原始坐标：{coordinate_sample}（纬度, 经度，坐标系未知）。请先与你已知的实际位置和坐标系核对；不要发送截图中的坐标。修改设置不会重新登录，不会绕过最少30分钟间隔。",
+        "data": {
+          "interval": "查询间隔（分钟）",
+          "verified_wgs84": "已独立确认坐标是 WGS84，启用地图位置"
+        }
+      }
+    },
+    "abort": {
+      "demo_options_unavailable": "离线演示无需配置查询。"
     }
   }
 }
