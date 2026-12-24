@@ -65,6 +65,13 @@
           "interval": "常规查询间隔（分钟）",
           "debug_enabled": "10分钟临时调试（30分钟自动恢复）"
         }
+      },
+      "geely_failure": {
+        "title": "短信登录失败诊断",
+        "description": "登录已停止，没有自动重试。请仅反馈下面的脱敏诊断内容。点击提交只会关闭此页面。",
+        "data": {
+          "diagnostic": "服务端诊断（已脱敏）"
+        }
       }
     },
     "error": {
@@ -94,7 +101,8 @@
       "geely_sms_expired": "短信验证已过期，请稍后重新添加。",
       "geely_rate_limit": "吉利银河服务限流，已停止操作。",
       "geely_url_unavailable": "未配置可访问的 HA 地址。在设置 → 系统 → 网络设置 Home Assistant URL 后重试。",
-      "geely_captcha_expired": "滑块链接过期或结果未收到，请稍后重新添加。"
+      "geely_captcha_expired": "滑块链接过期或结果未收到，请稍后重新添加。",
+      "geely_diagnostic_done": "诊断已结束，未发送任何新请求。"
     }
   },
   "selector": {
