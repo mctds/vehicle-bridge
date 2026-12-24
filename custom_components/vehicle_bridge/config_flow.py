@@ -1,6 +1,7 @@
 """Native setup; never sends credentials until the owner selects live mode."""
 import re
 import time
+import uuid
 
 import voluptuous as vol
 from homeassistant import config_entries
@@ -14,6 +15,8 @@ from homeassistant.helpers.selector import (
 from .const import BRANDS, DEFAULT_INTERVAL, DOMAIN, DEBUG_DURATION
 from .transport import loads, validate, Rejected, TooMany, NetworkError
 from .chery_sdk import login_chery, CheryAuthError, UnsupportedVehicle
+from .geely_sdk import GeelyClient, GeelyError, load_parameters
+from .geely_captcha import new_challenge, consume, ROOT
 
 def coordinate_selector():
     return SelectSelector(SelectSelectorConfig(options=[
@@ -47,6 +50,15 @@ class VehicleBridgeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._selection = {}
         self._editing = None
         self._account = None
+        self._geely_params = None
+        self._geely_device = None
+        self._geely_phone = None
+        self._geely_captcha_id = None
+        self._geely_challenge = None
+        self._geely_certify = None
+        self._geely_session = None
+        self._geely_cars = []
+        self._geely_sms_deadline = 0
 
     async def async_step_user(self, user_input=None):
         if user_input is not None:
@@ -56,6 +68,14 @@ class VehicleBridgeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 return self.async_abort(reason="wrong_vehicle")
             if any(e.unique_id == identity and (not self._editing or e.entry_id != self._editing.entry_id) for e in self._async_current_entries()):
                 return self.async_abort(reason="already_configured")
+            if user_input["mode"] == "geely_sdk":
+                if user_input["brand"] != "geely":
+                    return self.async_abort(reason="geely_only")
+                if any(e.unique_id == "geely_live" for e in self._async_current_entries()):
+                    return self.async_abort(reason="duplicate_real_vehicle")
+                return await self.async_step_geely_account()
+            if user_input["brand"]=="geely" and user_input["mode"]=="live" and any(e.unique_id=="geely_geely_sdk" for e in self._async_current_entries()):
+                return self.async_abort(reason="duplicate_real_vehicle")
             if user_input["mode"] == "chery_sdk":
                 if user_input["brand"] != "chery":
                     return self.async_abort(reason="chery_only")
@@ -72,7 +92,7 @@ class VehicleBridgeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             vol.Required("brand", default=defaults.get("brand", "geely")):
                 SelectSelector(SelectSelectorConfig(options=list(BRANDS), translation_key="brand", mode=SelectSelectorMode.DROPDOWN)),
             vol.Required("mode", default=defaults.get("mode", "demo")):
-                SelectSelector(SelectSelectorConfig(options=[SelectOptionDict(value="demo", label="离线演示（不访问车辆）"), SelectOptionDict(value="live", label="授权只读查询"), SelectOptionDict(value="chery_sdk", label="奇瑞汽车 App 账号登录")], mode=SelectSelectorMode.DROPDOWN)),
+                SelectSelector(SelectSelectorConfig(options=[SelectOptionDict(value="demo", label="离线演示（不访问车辆）"), SelectOptionDict(value="live", label="授权只读查询"), SelectOptionDict(value="chery_sdk", label="奇瑞汽车 App 账号登录"), SelectOptionDict(value="geely_sdk", label="吉利银河 App 短信登录（实验）")], mode=SelectSelectorMode.DROPDOWN)),
         })
         return self.async_show_form(step_id="user", data_schema=schema)
 
@@ -179,6 +199,124 @@ class VehicleBridgeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             fields[vol.Optional("online_encoding", default=defaults.get("online_encoding", "unverified"))] = online_selector()
         return self.async_show_form(step_id="chery_vehicle", data_schema=vol.Schema(fields), errors=errors)
 
+    async def async_step_geely_account(self, user_input=None):
+        errors={}
+        if user_input is not None:
+            phone=str(user_input.get("phone","")).strip()
+            if not re.fullmatch(r"1[0-9]{10}",phone):
+                errors["phone"]="invalid_phone"
+            elif not user_input.get("approve_source",False):
+                errors["approve_source"]="source_consent"
+            else:
+                now=time.monotonic()
+                history=self.hass.data.setdefault(DOMAIN+"_geely_login_budget",[])
+                history[:]=[t for t in history if now-t<600]
+                if len(history)>=3 or any(now-t<60 for t in history):
+                    errors["base"]="login_cooldown"
+                else:
+                    history.append(now)
+                    previous=self._editing.data if self._editing else {}
+                    self._geely_device=previous.get("device") or uuid.uuid4().hex
+                    self._geely_phone=phone
+                    try:
+                        self._geely_params=await self.hass.async_add_executor_job(load_parameters)
+                        def get_captcha_config():
+                            return GeelyClient(self._geely_params,self._geely_device).captcha_config()
+                        self._geely_captcha_id=await self.hass.async_add_executor_job(get_captcha_config)
+                        self._geely_challenge=new_challenge(self.hass,self._geely_captcha_id)
+                    except GeelyError as e:
+                        return self.async_abort(reason="geely_failed",description_placeholders={"stage":e.stage,"code":e.code})
+                    except TooMany:
+                        return self.async_abort(reason="geely_rate_limit")
+                    except (NetworkError,Rejected,ValueError,KeyError):
+                        return self.async_abort(reason="geely_source_or_network")
+                    return await self.async_step_geely_captcha()
+        return self.async_show_form(step_id="geely_account",data_schema=vol.Schema({
+            vol.Required("phone"): TextSelector(TextSelectorConfig()),
+            vol.Required("approve_source",default=False):BooleanSelector(),
+        }),errors=errors)
+
+    async def async_step_geely_captcha(self,user_input=None):
+        errors={}
+        if user_input is not None:
+            proof=consume(self.hass,self._geely_challenge)
+            if proof is None:
+                errors["base"]="geely_captcha_pending"
+            else:
+                try:
+                    def validate_and_send():
+                        return GeelyClient(self._geely_params,self._geely_device).send_sms(self._geely_phone,self._geely_captcha_id,proof)
+                    self._geely_certify=await self.hass.async_add_executor_job(validate_and_send)
+                    self._geely_sms_deadline=time.monotonic()+300
+                except GeelyError as e:
+                    return self.async_abort(reason="geely_failed",description_placeholders={"stage":e.stage,"code":e.code})
+                except TooMany:
+                    return self.async_abort(reason="geely_rate_limit")
+                except (NetworkError,Rejected):
+                    return self.async_abort(reason="geely_source_or_network")
+                return await self.async_step_geely_sms()
+        # Relative link stays on the very same HA origin (no LAN detection,
+        # reverse proxy, or external tunnel). Explicit session token only.
+        return self.async_show_form(step_id="geely_captcha",data_schema=vol.Schema({}),
+            description_placeholders={"url":ROOT+"/"+self._geely_challenge},errors=errors)
+
+    async def async_step_geely_sms(self,user_input=None):
+        errors={}
+        if time.monotonic()>self._geely_sms_deadline:
+            return self.async_abort(reason="geely_sms_expired")
+        if user_input is not None:
+            code=str(user_input.get("sms_code","")).strip()
+            if not re.fullmatch(r"[0-9]{6}",code):
+                errors["sms_code"]="invalid_sms"
+            else:
+                # Single real SMS submission, no automatic retry.
+                self._geely_sms_deadline=0
+                try:
+                    def login_and_list():
+                        client=GeelyClient(self._geely_params,self._geely_device)
+                        session=client.login(self._geely_phone,code,self._geely_certify)
+                        return session,client.vehicles()
+                    self._geely_session,self._geely_cars=await self.hass.async_add_executor_job(login_and_list)
+                except GeelyError as e:
+                    return self.async_abort(reason="geely_failed",description_placeholders={"stage":e.stage,"code":e.code})
+                except TooMany:
+                    return self.async_abort(reason="geely_rate_limit")
+                except (NetworkError,Rejected):
+                    return self.async_abort(reason="geely_source_or_network")
+                finally:
+                    code=None
+                    self._geely_certify=None
+                    self._geely_phone=None
+                return await self.async_step_geely_vehicle()
+        return self.async_show_form(step_id="geely_sms",data_schema=vol.Schema({
+            vol.Required("sms_code"):TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
+        }),errors=errors)
+
+    async def async_step_geely_vehicle(self,user_input=None):
+        cars=self._geely_cars
+        if user_input is not None:
+            try:
+                index=int(user_input["vehicle"])
+                if index<0 or index>=len(cars): raise ValueError
+                vin=cars[index]
+            except (KeyError,ValueError,TypeError):
+                return self.async_abort(reason="wrong_vehicle")
+            if self._editing and self._editing.data.get("vin")!=vin:
+                return self.async_abort(reason="wrong_vehicle")
+            prior=self._editing.data if self._editing else {}
+            return await self._finish({**self._selection,"vin":vin,"session":self._geely_session,
+                "parameters":self._geely_params,"device":self._geely_device,
+                "interval":int(user_input.get("interval",DEFAULT_INTERVAL)),
+                "debug_until":debug_deadline(user_input.get("debug_enabled",False),prior.get("debug_until",0)),
+                "last_attempt":prior.get("last_attempt",0),"retry_after":prior.get("retry_after",0),
+                "last_snapshot":prior.get("last_snapshot",{}),"paused":False})
+        return self.async_show_form(step_id="geely_vehicle",data_schema=vol.Schema({
+            vol.Required("vehicle",default="0" if len(cars)==1 else vol.UNDEFINED):
+                SelectSelector(SelectSelectorConfig(options=[SelectOptionDict(value=str(i),label=f"VIN ****{v[-4:]}") for i,v in enumerate(cars)],mode=SelectSelectorMode.DROPDOWN)),
+            vol.Required("interval",default=DEFAULT_INTERVAL):NumberSelector(NumberSelectorConfig(min=30,max=1440,step=1,mode=NumberSelectorMode.BOX,unit_of_measurement="min")),
+            vol.Optional("debug_enabled",default=False):BooleanSelector(),
+        }))
+
     async def async_step_reconfigure(self, user_input=None):
         self._editing = self._get_reconfigure_entry()
         return await self.async_step_user(user_input)
@@ -190,7 +328,7 @@ class VehicleBridgeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         for entry in self._async_current_entries():
             if entry.unique_id == identity and (not self._editing or entry.entry_id != self._editing.entry_id):
                 return self.async_abort(reason="already_configured")
-        title = BRANDS[data["brand"]] + ("（演示）" if data["mode"] == "demo" else "（奇瑞汽车云端只读）" if data["mode"] == "chery_sdk" else "（只读）")
+        title = BRANDS[data["brand"]] + ("（演示）" if data["mode"] == "demo" else "（奇瑞汽车云端只读）" if data["mode"] == "chery_sdk" else "（吉利银河云端只读）" if data["mode"] == "geely_sdk" else "（只读）")
         if self._editing:
             if self._editing.unique_id != identity:
                 return self.async_abort(reason="wrong_vehicle")
@@ -206,6 +344,8 @@ class VehicleBridgeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         values.pop("online", None)
                     data["last_snapshot"] = {**snapshot, "values":values}
                 return self.async_update_reload_and_abort(self._editing, data=data, options=opts, title=title)
+            if data["mode"]=="geely_sdk":
+                return self.async_update_reload_and_abort(self._editing,data=data,options={**self._editing.options,"interval":data["interval"],"debug_until":data["debug_until"]},title=title)
             return self.async_update_reload_and_abort(self._editing, data=data, title=title)
         # HA's standard unique ID reservation also prevents concurrent duplicates.
         await self.async_set_unique_id(identity)
@@ -220,6 +360,10 @@ class VehicleBridgeOptionsFlow(config_entries.OptionsFlowWithReload):
         if entry.data["mode"] == "demo":
             return self.async_abort(reason="demo_options_unavailable")
         if user_input is not None:
+            if entry.data["mode"]=="geely_sdk":
+                previous=entry.options.get("debug_until",entry.data.get("debug_until",0))
+                user_input={**user_input}
+                user_input["debug_until"]=debug_deadline(user_input.pop("debug_enabled",False),previous)
             if entry.data["mode"] == "chery_sdk":
                 previous = entry.options.get("debug_until", entry.data.get("debug_until", 0))
                 user_input = {**user_input}
@@ -263,6 +407,8 @@ class VehicleBridgeOptionsFlow(config_entries.OptionsFlowWithReload):
             if entry.data.get("protocol") == "1":
                 fields[vol.Required("online_encoding", default=entry.options.get("online_encoding", entry.data.get("online_encoding","unverified")))] = online_selector()
             fields[vol.Optional("debug_enabled", default=entry.options.get("debug_until", entry.data.get("debug_until",0))>time.time())] = BooleanSelector()
+        elif entry.data["mode"] == "geely_sdk":
+            fields[vol.Optional("debug_enabled",default=entry.options.get("debug_until",entry.data.get("debug_until",0))>time.time())]=BooleanSelector()
         elif entry.data["brand"] == "chery":
             fields[vol.Optional("verified_wgs84", default=entry.options.get("verified_wgs84", entry.data.get("verified_wgs84", False)))] = BooleanSelector()
         sample = getattr(getattr(entry, "runtime_data", None), "chery_coordinate_sample", None)

@@ -180,3 +180,46 @@ def decode_chery_sdk(raw, location=False, protocol="1", coordinate="wgs84", onli
         raise ValueError("no validated vehicle status")
     result["fetched_time"] = now()
     return result
+
+GEELY_APP_FIELDS={
+    "battery":("动力电量","%","battery"),
+    "range":("剩余续航","km","distance"),
+    "odometer":("总里程","km","distance"),
+    "lock_status":("车锁状态",None,None),
+    "charge_remaining":("充满剩余时间","min",None),
+    "interior_temp":("车内温度","°C","temperature"),
+    "exterior_temp":("车外温度","°C","temperature"),
+    "energy_consumption":("平均能耗","kWh/100km",None),
+    "air_status":("空调状态",None,None),
+    "source_time":("车辆上报时间",None,"timestamp"),
+}
+
+def decode_geely_sdk(payload):
+    """Only VC cached fields observed in reviewed project; no encrypted GPS guess."""
+    if not isinstance(payload,dict) or str(payload.get("code")).lower() not in ("0","success"):
+        raise ValueError("invalid VC payload")
+    raw=obj(payload.get("data"))
+    battery=obj(raw.get("vehicleBatteryStatus")); basic=obj(raw.get("basicVehicleStatus"))
+    door=obj(raw.get("vehicleDoorCoverStatus")); env=obj(raw.get("vehicleEnvironmentStatus"))
+    running=obj(raw.get("vehicleRunningStatus")); climate=obj(raw.get("vehicleClimateStatus"))
+    data={
+        "battery":number(battery.get("chargeLevel"),0,100),
+        "range":number(basic.get("distanceToEmptyOnBatteryOnly"),0,2000),
+        "odometer":number(basic.get("odometer"),0,3000000),
+        "charge_remaining":number(battery.get("timeToFullyCharged"),0,1440),
+        "interior_temp":number(env.get("interiorTemp"),-60,100),
+        "exterior_temp":number(env.get("exteriorTemp"),-60,100),
+        "energy_consumption":number(running.get("averPowerConsumption"),0,100),
+        "source_time":stamp(raw.get("time") or raw.get("timestamp")),
+    }
+    lock=door.get("doorLockStatusDriver")
+    if type(lock) in (str,int) and str(lock) in ("1","2"):
+        data["lock_status"]="已锁车" if str(lock)=="2" else "已解锁"
+    ac=climate.get("preClimateActive")
+    if type(ac) is bool:
+        data["air_status"]="开启" if ac else "关闭"
+    result={k:v for k,v in data.items() if v is not None}
+    if not result or set(result)<={"source_time"}:
+        raise ValueError("no recognised VC vehicle fields")
+    result["fetched_time"]=now()
+    return result

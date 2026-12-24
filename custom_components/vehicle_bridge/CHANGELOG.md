@@ -1,3 +1,11 @@
+## 0.4.0b1 (pre-release)
+
+- Geely Galaxy China experimental SMS account flow, with manual owner-completed official slider, one-use session-bound local handoff, server-side challenge verification and single SMS submission.
+- Read public client parameters from reviewed hash-pinned upstream source as literals only, never execute upstream code or distribute fixed signing values. Explicit consent required; no account info sent to GitHub.
+- Only chosen bound VIN and VC cached-state endpoint, no remote commands, wake, sign-in points, wallbox or XCHANGER auto-fallback. Persist refresh rotation and retain approved local snapshot.
+- Initial native vehicle state mappings from known VC fields, with 30-minute default and expiring 10-minute debugging. Geely encrypted/unknown GPS and unverified fields remain absent.
+- Chery unchanged; actual Xingyuan compatibility and CAPTCHA UI require owner validation.
+
 ## 0.3.0b4 (pre-release)
 
 - One-step setup of coordinate source, online mapping, debug and interval after login.

@@ -1,8 +1,13 @@
 """Never expose the query, VIN, coordinates, or actual measurement values."""
 async def async_get_config_entry_diagnostics(hass, entry):
-    result = {"version": "0.3.0b4", "brand": entry.data["brand"],
+    result = {"version": "0.4.0b1", "brand": entry.data["brand"],
               "mode": entry.data["mode"], "paused": bool(entry.data.get("paused")),
               "interval": entry.options.get("interval", entry.data.get("interval", 30))}
+    if entry.data["mode"] == "geely_sdk":
+        coordinator=getattr(entry,"runtime_data",None)
+        result["snapshot_cached"]=bool(getattr(coordinator,"snapshot_cached",False))
+        result["data_status"]=getattr(coordinator,"status","未初始化")
+        result["effective_interval"]=getattr(coordinator,"interval_seconds",1800)//60
     if entry.data["mode"] == "chery_sdk":
         coordinator = getattr(entry, "runtime_data", None)
         # Only the unconfirmed 0/1 online enum for the owner to compare with

@@ -5,7 +5,7 @@ from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import EntityCategory
 from .entity import VehicleEntity
-from .model import CHERY_APP_FIELDS, FIELDS
+from .model import CHERY_APP_FIELDS, GEELY_APP_FIELDS, FIELDS
 KEYS = {
     "geely": ("battery", "range", "odometer", "lock_code", "charge_code", "source_time", "fetched_time"),
     "chery": ("fuel", "range", "odometer", "tire_fl", "tire_fr", "tire_rl", "tire_rr",
@@ -13,14 +13,14 @@ KEYS = {
 }
 async def async_setup_entry(hass, entry, async_add_entities):
     coordinator = entry.runtime_data
-    if entry.data["mode"] != "chery_sdk":
+    if not coordinator.sdk_mode:
         async_add_entities([VehicleSensor(coordinator, key) for key in KEYS[coordinator.brand]])
         return
 
     registry = er.async_get(hass)
     # Remove only experimental legacy IDs no longer exposed by this entry.
     # Keep all unrelated entries, and stable measurement IDs.
-    for key in set(KEYS["chery"]) - CHERY_APP_FIELDS.keys():
+    for key in set(KEYS[coordinator.brand]) - coordinator.app_fields.keys():
         entity_id = registry.async_get_entity_id("sensor", entry.domain, f"{entry.entry_id}_{key}")
         if entity_id:
             registry.async_remove(entity_id)
@@ -31,7 +31,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
     added = set()
     def add_supported():
         data = coordinator.data or {}
-        keys = [k for k in CHERY_APP_FIELDS if k not in added and (
+        keys = [k for k in coordinator.app_fields if k not in added and (
             k in data or registry.async_get_entity_id("sensor", entry.domain, f"{entry.entry_id}_{k}")
         )]
         if keys:
@@ -44,7 +44,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
 class VehicleSensor(VehicleEntity, SensorEntity):
     def __init__(self, coordinator, key):
         super().__init__(coordinator, key)
-        fields = CHERY_APP_FIELDS if coordinator.entry.data["mode"] == "chery_sdk" else FIELDS
+        fields = coordinator.app_fields if coordinator.sdk_mode else FIELDS
         name, unit, device_class = fields[key]
         self._attr_name = name
         self._attr_native_unit_of_measurement = unit
@@ -59,7 +59,7 @@ class VehicleSensor(VehicleEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self):
-        if self.coordinator.entry.data["mode"] != "chery_sdk":
+        if not self.coordinator.sdk_mode:
             return None
         return {"data_status": self.coordinator.status,
                 "cached_snapshot": self.coordinator.snapshot_cached,
