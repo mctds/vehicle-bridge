@@ -136,8 +136,86 @@ async def test_native_chery_flow(hass):
         await hass.async_block_till_done()
         entry=result["result"]
         assert PASSWORD not in json.dumps(dict(entry.data))
-        assert len(hass.states.async_all("sensor"))==14
+        assert len(hass.states.async_all("sensor"))==5
         assert any(s.state=="43.0" and s.attributes.get("unit_of_measurement")=="%" for s in hass.states.async_all("sensor"))
         assert not hass.states.async_all("device_tracker")
         await entry.runtime_data.async_refresh()
         assert query.call_count==1
+
+def test_app_fields_dtsp_and_unknowns():
+    from custom_components.vehicle_bridge.model import decode_chery_sdk
+    sample = {**RAW, "time":"2026-01-02 08:32:00", "averageFuel":"7.3",
+        "doorLock":"0", "engineState":"0", "airState":"1",
+        "frontLeftDoor":"0", "frontRightDoor":"0", "backLeftDoor":"0", "backRightDoor":"0",
+        "frontLeftWindowState":"2", "frontRightWindowState":"2", "backLeftWindowState":"2", "backRightWindowState":"2",
+        "trunkDoor":"0", "hood":"0", "sunroofState":"1", "online":False,
+        "leftFrontTyrekPa":"240", "rFrontTyre":"2.5", "lRearTyre":"2.6", "rRearTyre":"2.7",
+        "lFrontTyreTemp":"16", "rFrontTyreTemp":"17", "lRearTyreTemp":"18", "rRearTyreTemp":"19"}
+    result=decode_chery_sdk(sample,protocol="1")
+    assert result["tire_fl"] == 2.4
+    assert result["tire_fr"] == 2.5
+    assert result["temp_fr"] == 17
+    assert result["average_fuel"] == 7.3
+    assert result["source_time"]=="2026-01-02T00:32:00+00:00"
+    assert result["online"]=="离线"
+    assert result["lock_status"]=="已锁车"
+    assert all(result[k]=="已关" for k in ("doors_status","windows_status","sunroof_status","trunk_status","hood_status"))
+    assert "lock_code" not in result and "door_fl_code" not in result
+    assert "position" not in result
+    missing=decode_chery_sdk({**sample,"backRightDoor":"255","sunroofState":"65535","leftFrontTyrekPa":None,"online":0,"averageFuel":None})
+    assert not {"doors_status","sunroof_status","tire_fl","online","average_fuel"} & missing.keys()
+    assert decode_chery_sdk({**sample,"backRightDoor":"1"})["doors_status"]=="已开"
+    assert "doors_status" not in decode_chery_sdk(sample,protocol="0")
+    assert decode_chery_sdk(sample,location=True)["position"] == {"latitude":30.123,"longitude":104.123}
+
+@pytest.mark.asyncio
+async def test_app_entity_upgrade_and_optional_fields(hass):
+    from pytest_homeassistant.common import MockConfigEntry
+    from homeassistant.helpers import entity_registry as er
+    entry=MockConfigEntry(domain=DOMAIN,unique_id="chery_chery_sdk",title="Chery",
+        data={"brand":"chery","mode":"chery_sdk","vin":VIN,"protocol":"1","session":SESSION,"interval":30})
+    entry.add_to_hass(hass)
+    registry=er.async_get(hass)
+    obsolete=registry.async_get_or_create("sensor",DOMAIN,f"{entry.entry_id}_lock_code",config_entry=entry)
+    kept=registry.async_get_or_create("sensor",DOMAIN,f"{entry.entry_id}_odometer",config_entry=entry)
+    sample={**RAW,"lFrontTyreTemp":12,"time":"2026-01-02 08:30:00","averageFuel":"7.1"}
+    with patch("custom_components.vehicle_bridge.coordinator.query_chery_sdk",return_value=PollResult(state=sample,session=SESSION)) as query:
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        assert registry.async_get(obsolete.entity_id) is None
+        assert registry.async_get(kept.entity_id) is not None
+        sensors=hass.states.async_all("sensor")
+        assert any(s.attributes.get("unit_of_measurement")=="bar" and s.state=="2.34" for s in sensors)
+        assert any(s.attributes.get("unit_of_measurement")=="°C" and s.state=="12.0" for s in sensors)
+        assert not registry.async_get_entity_id("sensor",DOMAIN,f"{entry.entry_id}_hood_status")
+        values={**entry.runtime_data.data,"hood_status":"已关"}
+        entry.runtime_data.async_set_updated_data(values)
+        await hass.async_block_till_done()
+        assert registry.async_get_entity_id("sensor",DOMAIN,f"{entry.entry_id}_hood_status")
+        assert query.call_count==1
+
+@pytest.mark.asyncio
+async def test_options_without_relogin_and_private_coordinates(hass):
+    from pytest_homeassistant.common import MockConfigEntry
+    from custom_components.vehicle_bridge.diagnostics import async_get_config_entry_diagnostics
+    entry=MockConfigEntry(domain=DOMAIN,unique_id="chery_chery_sdk",title="Chery",
+        data={"brand":"chery","mode":"chery_sdk","vin":VIN,"protocol":"1","session":SESSION,"interval":30})
+    entry.add_to_hass(hass)
+    with patch("custom_components.vehicle_bridge.coordinator.query_chery_sdk",return_value=PollResult(state={**RAW,"online":"0"},session=SESSION)) as query:
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        diag=await async_get_config_entry_diagnostics(hass,entry)
+        assert diag["location_sample_available"] is True
+        assert diag["online_code_unverified"]=="0"
+        assert str(RAW["lat"]) not in json.dumps(diag)
+        assert not hass.states.async_all("device_tracker")
+        flow=await hass.config_entries.options.async_init(entry.entry_id)
+        assert flow["type"]==FlowResultType.FORM
+        assert flow["description_placeholders"]["coordinate_sample"]=="30.123000, 104.123000"
+        with patch("custom_components.vehicle_bridge.config_flow.login_chery") as login:
+            result=await hass.config_entries.options.async_configure(flow["flow_id"],{"interval":45,"verified_wgs84":False})
+            assert result["type"]==FlowResultType.CREATE_ENTRY
+            await hass.async_block_till_done()
+            assert not login.called
+        assert query.call_count==1
+        assert entry.options["interval"]==45
