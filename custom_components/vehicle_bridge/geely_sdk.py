@@ -41,8 +41,8 @@ PROOF_KEYS = {"lot_number", "captcha_output", "pass_token", "gen_time"}
 
 class GeelyError(Rejected):
     def __init__(self, stage, code=None):
-        self.stage = stage
-        self.code = str(code) if code is not None and re.fullmatch(r"[A-Za-z0-9_]{1,12}", str(code)) else "—"
+        self.stage = stage if isinstance(stage,str) and re.fullmatch(r"[A-Za-z0-9_]{1,40}",stage) else "unknown"
+        self.code = str(code) if code is not None and re.fullmatch(r"[A-Za-z0-9_]{1,12}", str(code)) else "unknown"
         super().__init__("吉利银河认证或车况读取未确认")
 
 def _opener():
@@ -112,11 +112,12 @@ def _epoch(value):
     return 0
 
 def _token_session(token_data, previous=None):
-    if not isinstance(token_data,dict): raise GeelyError("token")
+    if not isinstance(token_data,dict): raise GeelyError("token_response_shape")
     previous=previous or {}
     token=token_data.get("token")
     refresh=token_data.get("refreshToken") or previous.get("refresh_token")
-    if not _safe(token) or not _safe(refresh): raise GeelyError("token")
+    if not _safe(token): raise GeelyError("access_token_missing")
+    if not _safe(refresh): raise GeelyError("refresh_token_missing")
     return {"token":token,"refresh_token":refresh,
             "expires_at":_epoch(token_data.get("expireAt")) or time.time()+1800,
             "refresh_expires_at":_epoch(token_data.get("refreshExpireAt")) or previous.get("refresh_expires_at",0)}
@@ -182,14 +183,16 @@ class GeelyClient:
         if route==LOGIN and (body!={} or not isinstance(params,dict) or set(params)!={"mobile","verificationCode","certifyId","deviceType","appVersion","deviceId","deviceModel"}): raise Rejected("非批准登录请求")
         self.counts[route]=1
         scope,method=allowed[route]
-        path=route+("?" + urllib.parse.urlencode(params) if params else "")
+        path=route+("?" + urllib.parse.urlencode(sorted(params.items())) if params else "")
         raw=json.dumps(body or {},separators=(",",":"),ensure_ascii=True).encode() if method=="POST" else b""
         request=urllib.request.Request((USER if scope=="user" else VC)+path,
             data=raw if method=="POST" else None,headers=self._headers(scope,method,path,raw),method=method)
         try:
             response=loads(_read(request,self.opener))
+        except GeelyError as error:
+            raise GeelyError(route.rsplit("/",1)[-1],error.code) from None
         except (ValueError,UnicodeError):
-            raise GeelyError("response") from None
+            raise GeelyError(route.rsplit("/",1)[-1],"bad_response") from None
         if not isinstance(response,dict) or str(response.get("code")).lower() not in ("0","success"):
             raise GeelyError(route.rsplit("/",1)[-1],response.get("code") if isinstance(response,dict) else None)
         return response.get("data")
@@ -230,7 +233,7 @@ class GeelyClient:
     def vehicles(self):
         if not _safe(self.session.get("token")): raise GeelyError("token")
         cars=self._request(LIST,{})
-        if not isinstance(cars,list): raise GeelyError("vehicles")
+        if not isinstance(cars,list): raise GeelyError("vehicle_list_shape")
         result=[]
         for car in cars:
             vin=car.get("vin") if isinstance(car,dict) else None

@@ -1,5 +1,6 @@
 """Native setup; never sends credentials until the owner selects live mode."""
 import re
+import logging
 import time
 import uuid
 
@@ -18,6 +19,8 @@ from .transport import loads, validate, Rejected, TooMany, NetworkError
 from .chery_sdk import login_chery, CheryAuthError, UnsupportedVehicle
 from .geely_sdk import GeelyClient, GeelyError, load_parameters
 from .geely_captcha import new_challenge, consume, challenge_exists, ROOT
+
+_LOGGER=logging.getLogger(__name__)
 
 def coordinate_selector():
     return SelectSelector(SelectSelectorConfig(options=[
@@ -202,6 +205,15 @@ class VehicleBridgeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             fields[vol.Optional("online_encoding", default=defaults.get("online_encoding", "unverified"))] = online_selector()
         return self.async_show_form(step_id="chery_vehicle", data_schema=vol.Schema(fields), errors=errors)
 
+    def _geely_error(self,e):
+        # A stable safe identifier is visible even when HA caches outdated
+        # translations. Log only the controlled stage and response code,
+        # never exception repr, headers, URLs, OTP, or response payload.
+        stage=e.stage
+        code=e.code
+        _LOGGER.warning("吉利银河流程失败：stage=%s code=%s",stage,code)
+        return self.async_abort(reason=f"geely_failed_{stage}_{code}",description_placeholders={"stage":stage,"code":code})
+
     async def async_step_geely_account(self, user_input=None):
         errors={}
         if user_input is not None:
@@ -233,7 +245,7 @@ class VehicleBridgeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                             base=get_url(self.hass,prefer_external=False,allow_ip=True)
                         self._geely_captcha_url=base.rstrip("/") + ROOT + "/" + self._geely_challenge
                     except GeelyError as e:
-                        return self.async_abort(reason="geely_failed",description_placeholders={"stage":e.stage,"code":e.code})
+                        return self._geely_error(e)
                     except TooMany:
                         return self.async_abort(reason="geely_rate_limit")
                     except NoURLAvailableError:
@@ -268,7 +280,7 @@ class VehicleBridgeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             self._geely_certify=await self.hass.async_add_executor_job(validate_and_send)
             self._geely_sms_deadline=time.monotonic()+300
         except GeelyError as e:
-            return self.async_abort(reason="geely_failed",description_placeholders={"stage":e.stage,"code":e.code})
+            return self._geely_error(e)
         except TooMany:
             return self.async_abort(reason="geely_rate_limit")
         except (NetworkError,Rejected):
@@ -289,15 +301,23 @@ class VehicleBridgeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 try:
                     def login_and_list():
                         client=GeelyClient(self._geely_params,self._geely_device)
-                        session=client.login(self._geely_phone,code,self._geely_certify)
-                        return session,client.vehicles()
+                        client.login(self._geely_phone,code,self._geely_certify)
+                        # The reference Android integration refreshes the
+                        # center token immediately after SMS before querying VC.
+                        # One ordinary refresh, no repeated login or retries.
+                        client.refresh()
+                        cars=client.vehicles()
+                        return client.session,cars
                     self._geely_session,self._geely_cars=await self.hass.async_add_executor_job(login_and_list)
                 except GeelyError as e:
-                    return self.async_abort(reason="geely_failed",description_placeholders={"stage":e.stage,"code":e.code})
+                    return self._geely_error(e)
                 except TooMany:
                     return self.async_abort(reason="geely_rate_limit")
                 except (NetworkError,Rejected):
+                    _LOGGER.warning("吉利银河短信/令牌/车辆发现阶段网络或协议错误（无敏感内容）")
                     return self.async_abort(reason="geely_source_or_network")
+                except Exception:
+                    return self._geely_error(GeelyError("internal"))
                 finally:
                     code=None
                     self._geely_certify=None

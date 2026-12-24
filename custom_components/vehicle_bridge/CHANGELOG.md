@@ -1,3 +1,9 @@
+## 0.4.0b3
+
+- Follow the original Android account flow: one normal refresh after successful SMS login before listing bound vehicles.
+- Distinguish login, token parsing, refresh, and vehicle-list failures with sanitized stage/code in the fallback abort text and HA logs, regardless of cached translations.
+- Sort actual query keys consistently; no automatic retry of SMS or widening of allowed endpoints.
+
 ## 0.4.0b2
 
 - Use Home Assistant native external-step verification button, independent of translation cache text.
