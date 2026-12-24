@@ -22,3 +22,8 @@
 ## 0.4.0b2 follow-up
 
 User reached the CAPTCHA pending state, establishing that initial pinned-source load and config fetch succeeded on their HA. The translated Markdown link was absent. Changed to native HA external step with absolute local HA URL and a flow-bound one-use callback; only after HA external-done is the official proof validated and SMS requested. Added regression verifying the actual flow result types, callback binding, and no premature SMS. No real account used in tests.
+
+
+## 0.4.0b3 follow-up
+
+Owner completed manual challenge and SMS, but generic failure hid the stage. The original Android integration's access expiry starts at zero, so it always performs a normal refresh after SMS login before bound vehicle lookup. Align with that verified flow: one login, one permitted refresh, one vehicle list. Latest reference also uses centerTokenDto, so no speculative alternative token schema. Distinct safe stage/code (including missing access/refresh tokens) is shown even if translation caching hides placeholder text and recorded in HA logs. No account or SMS input/raw response in diagnostics. Actual cause of previous real failure remains unconfirmed until owner retest.
