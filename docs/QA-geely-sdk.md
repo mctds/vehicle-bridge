@@ -39,3 +39,7 @@ Alternative MIT EVSE Hub center authentication source reviewed at 4f50760cc2f73a
 ## 0.4.0b6 diagnostic-only follow-up
 
 Both protocol trials returned generic mobileCodeLogin fail on the owner's HA. Current app session works. No transport or authentication changes. The failure path extracts only bounded, allowlisted error envelope fields and controlled code shapes, fixed diagnostic phrase matches, known field names and a fixed profile label. It never displays arbitrary response text, request parameters, account/OTP, raw headers, token, or device identifier. Dynamic native form selector label remains visible if frontend translations are stale; closing it never retries. If the vendor only provides generic fail or no recognized phrase, stop guessing. Synthetic tests cover nested error envelopes, sensitive values, generic failures and no extra network requests.
+
+## 0.4.0b7 literal diagnostic message, local only
+
+Real b6 UI confirmed center profile, HTTP 200, code fail, a populated top.message not recognized by the phrase allowlist. At the owner's request, preserve actual explanatory text from named error fields in the HA local plain-text selector label only; redact exact request credentials and common secret/PII patterns, remove control characters and neutralize markup. No raw response, message logs, Markdown interpolation, persistent error storage or additional cloud requests. Long messages are clearly truncated. Owner should check redaction before sharing a screenshot. Authentication and vehicle read logic are unchanged.
