@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "添加车辆",
-        "description": "选择离线演示、已授权读取，或奇瑞汽车 App 账号登录。吉利直接登录尚未验证。真实云端数据仍为实验功能。",
+        "description": "选择离线演示、已授权读取，或对应的车主 App 登录。真实云端数据为实验功能；只读车况，不执行任何车辆控制。",
         "data": {
           "brand": "车辆品牌",
           "mode": "数据来源"
@@ -37,6 +37,34 @@
           "online_encoding": "在线状态码（DTSP）",
           "debug_enabled": "10分钟临时调试（30分钟后自动恢复）"
         }
+      },
+      "geely_account": {
+        "title": "吉利银河 App 短信登录",
+        "description": "使用自己绑定车辆的银河 App 手机号，先在本地 HA 完成人工滑块，再输入短信验证码。登录可能影响原 App 登录态。首次需从固定 GitHub 源码读取两个公开的客户端签名参数，仅解析经哈希核对的字面数据，不执行源码或传送账号。",
+        "data": {
+          "phone": "吉利银河账号手机号",
+          "approve_source": "允许从固定开源地址读取客户端协议参数"
+        }
+      },
+      "geely_captcha": {
+        "title": "人工验证码",
+        "description": "请打开[吉利官方滑块验证]({url})，人工完成滑块，然后返回此页面点击提交，发送短信。链接仅5分钟有效，验证失败请停止，勿反复尝试。"
+      },
+      "geely_sms": {
+        "title": "填写短信验证码",
+        "description": "只在 HA 本地输入短信中的6位验证码，不要发送给其他人。提交后仅尝试登录一次。",
+        "data": {
+          "sms_code": "六位短信验证码"
+        }
+      },
+      "geely_vehicle": {
+        "title": "选择本人已绑定的车辆",
+        "description": "只读云端缓存车况；定位和车辆其他字段待星愿实车核验，暂不猜测。",
+        "data": {
+          "vehicle": "绑定车辆（VIN后四位）",
+          "interval": "常规查询间隔（分钟）",
+          "debug_enabled": "10分钟临时调试（30分钟自动恢复）"
+        }
       }
     },
     "error": {
@@ -44,19 +72,27 @@
       "invalid_phone": "请输入11位手机号",
       "invalid_password": "密码格式错误",
       "login_cooldown": "登录过于频繁：每次至少间隔60秒，10分钟最多3次。",
-      "invalid_vehicle": "请选择返回的车辆"
+      "invalid_vehicle": "请选择返回的车辆",
+      "source_consent": "需要确认使用经核对的开源协议参数。",
+      "geely_captcha_pending": "未收到有效滑块结果，或链接已过期；请先人工验证。",
+      "invalid_sms": "请输入6位数字"
     },
     "abort": {
       "already_configured": "该品牌及模式已添加。",
       "wrong_vehicle": "重新配置不能改变车辆品牌或模式；请添加另一车辆。",
       "reconfigure_successful": "已更新配置。",
       "chery_only": "该模式仅支持奇瑞；吉利直接登录还未验证。",
-      "duplicate_real_vehicle": "已有奇瑞真实数据源；请勿同时轮询同一辆车。",
+      "duplicate_real_vehicle": "该品牌已有真实数据源，请勿重复轮询。",
       "unsupported_chery_vehicle": "没有返回已绑定的 NTSP/DTSP 车辆；此车型或账号可能不兼容。",
       "chery_auth_failed": "奇瑞服务未确认登录，结果码 {code}。请核对官方 App；不会自动重试。",
       "chery_rate_limit": "车企限流，停止尝试。",
       "chery_network_failed": "网络或证书异常，停止尝试。",
-      "chery_sdk_failed": "SDK 安装、来源或认证结构未通过校验，停止。"
+      "chery_sdk_failed": "SDK 安装、来源或认证结构未通过校验，停止。",
+      "geely_only": "吉利银河模式仅支持吉利车辆。",
+      "geely_failed": "吉利银河请求未确认：{stage} / {code}。请检查官方 App，不自动重试。",
+      "geely_source_or_network": "固定协议来源、网络或证书异常，已停止。",
+      "geely_sms_expired": "短信验证已过期，请稍后重新添加。",
+      "geely_rate_limit": "吉利银河服务限流，已停止操作。"
     }
   },
   "selector": {
@@ -70,7 +106,8 @@
       "options": {
         "demo": "离线演示（不访问车辆）",
         "live": "授权只读查询（需有效授权）",
-        "chery_sdk": "奇瑞汽车账号登录（实验）"
+        "chery_sdk": "奇瑞汽车账号登录（实验）",
+        "geely_sdk": "吉利银河 App 短信登录（实验）"
       }
     }
   },

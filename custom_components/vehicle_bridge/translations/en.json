@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Add vehicle",
-        "description": "Select demo, an authorized query, or Chery App account login. Direct Geely login is not available yet. Real cloud data is experimental.",
+        "description": "Choose demo, an authorized query, or the corresponding owner App login. Real cloud data is experimental and read-only.",
         "data": {
           "brand": "Vehicle brand",
           "mode": "Data source"
@@ -37,6 +37,34 @@
           "online_encoding": "Online code mapping (DTSP)",
           "debug_enabled": "Temporary 10-minute debug mode (expires in 30 minutes)"
         }
+      },
+      "geely_account": {
+        "title": "Geely Galaxy App SMS login",
+        "description": "Use your own Galaxy App account phone. Complete the official slider manually in HA, then enter the SMS code. Other App sessions may be affected. First setup reads two public client signing parameters from a hash-pinned GitHub source as inert literals, without executing source or sending account data.",
+        "data": {
+          "phone": "Registered phone",
+          "approve_source": "Allow read of pinned public client parameters"
+        }
+      },
+      "geely_captcha": {
+        "title": "Human verification",
+        "description": "Open the [official Geely slider]({url}), complete it manually, then return and submit to request an SMS. The one-use link expires after five minutes. Stop if verification fails."
+      },
+      "geely_sms": {
+        "title": "Enter SMS code",
+        "description": "Enter the six-digit SMS code only in your own HA. One login attempt, no automatic retries.",
+        "data": {
+          "sms_code": "Six-digit SMS code"
+        }
+      },
+      "geely_vehicle": {
+        "title": "Select linked vehicle",
+        "description": "Read cached vehicle state only. Geely GPS and additional fields require actual Xingyuan verification.",
+        "data": {
+          "vehicle": "Vehicle (last 4 VIN digits)",
+          "interval": "Normal poll interval (minutes)",
+          "debug_enabled": "10-minute debug mode (expires after 30 minutes)"
+        }
       }
     },
     "error": {
@@ -44,19 +72,27 @@
       "invalid_phone": "Enter an 11-digit phone",
       "invalid_password": "Invalid password",
       "login_cooldown": "Wait at least 60 seconds between attempts; maximum three in ten minutes.",
-      "invalid_vehicle": "Select a returned vehicle"
+      "invalid_vehicle": "Select a returned vehicle",
+      "source_consent": "Confirm use of the pinned open-source client parameters.",
+      "geely_captcha_pending": "No valid slider result, or the link expired. Complete human verification first.",
+      "invalid_sms": "Enter six digits"
     },
     "abort": {
       "already_configured": "This brand and mode have already been configured.",
       "wrong_vehicle": "Reconfiguration cannot change brand or mode; add another vehicle.",
       "reconfigure_successful": "Configuration updated.",
       "chery_only": "Chery only; direct Geely login is not available.",
-      "duplicate_real_vehicle": "Another Chery live-data source exists. Do not poll the same vehicle twice.",
+      "duplicate_real_vehicle": "A real-data entry for this brand already exists; avoid duplicate polling.",
       "unsupported_chery_vehicle": "No linked NTSP/DTSP vehicle found. Account or vehicle may be unsupported.",
       "chery_auth_failed": "Chery login not confirmed; code {code}. Check official App; no automatic retry.",
       "chery_rate_limit": "Rate limited; stopped.",
       "chery_network_failed": "Network/TLS failure; stopped.",
-      "chery_sdk_failed": "SDK installation, source or authentication structure failed validation; stopped."
+      "chery_sdk_failed": "SDK installation, source or authentication structure failed validation; stopped.",
+      "geely_only": "Galaxy mode supports Geely only.",
+      "geely_failed": "Geely request not confirmed: {stage} / {code}. Check the official App; no automatic retry.",
+      "geely_source_or_network": "Pinned source, network or TLS validation failed; stopped.",
+      "geely_sms_expired": "SMS verification expired; start again later.",
+      "geely_rate_limit": "Galaxy service rate limited; stopped."
     }
   },
   "selector": {
@@ -70,7 +106,8 @@
       "options": {
         "demo": "Offline demo (no vehicle calls)",
         "live": "Authorized read-only query",
-        "chery_sdk": "Chery App account login (experimental)"
+        "chery_sdk": "Chery App account login (experimental)",
+        "geely_sdk": "Geely Galaxy App SMS (experimental)"
       }
     }
   },
