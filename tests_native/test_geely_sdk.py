@@ -321,13 +321,13 @@ def test_failure_diagnostics_allowlisted_nested_fields_and_no_private_text():
               "details":{"errorMsg":"设备信息校验失败 http://private.example abcdefghijkl",
                          "subCode":"123456","token":"private-token"},"vin":"SYNTHETXC12345678"},
               "private":"示例姓名"}
-    result=_response_diagnostic(response,EVSE_PROFILE)
+    result=_response_diagnostic(response,EVSE_PROFILE,sensitive=("abcdefghijkl",))
     assert "A00004" in result and "客户端版本" in result and "版本过低" in result
     assert "HTTP 200" in result and "中心授权候选" in result and "data.message" in result
     for private in ("13900000000","123456","synthetic-secret-token","private.example","private-token","SYNTHETXC12345678","示例姓名","abcdefghijkl"):
         assert private not in result
     generic=_response_diagnostic({"code":"fail","data":None},EVSE_PROFILE)
-    assert "未返回可识别的失败说明" in generic and "业务码=fail" in generic
+    assert "未返回错误说明" in generic and "业务码=fail" in generic
 
 def test_login_failure_attaches_only_controlled_diagnostic():
     network=MockOpener((LOGIN,{"code":"fail","data":{"errorCode":"A00004","message":"设备异常：123456 private-token"}}))
@@ -353,10 +353,31 @@ async def test_native_diagnostic_form_close_never_retries(hass,caplog):
         await hass.config_entries.flow.async_configure(flow["flow_id"])
         result=await hass.config_entries.flow.async_configure(flow["flow_id"],{"sms_code":"123456"})
         assert result["type"]==FlowResultType.FORM and result["step_id"]=="geely_failure"
-        assert "A00004" in result["description_placeholders"]["diagnostic"]
-        assert "设备异常" in result["description_placeholders"]["diagnostic"]
-        assert "private-token" not in result["description_placeholders"]["diagnostic"]
+        selector=next(iter(result["data_schema"].schema.values()))
+        label=selector.config["options"][0]["label"]
+        assert "A00004" in label
+        assert "设备异常" in label
+        assert "private-token" not in label
+        assert not result.get("description_placeholders")
         finished=await hass.config_entries.flow.async_configure(flow["flow_id"],{"diagnostic":"done"})
         assert finished["type"]==FlowResultType.ABORT and finished["reason"]=="geely_diagnostic_done"
         assert c.login.call_count==1 and c.send_sms.call_count==1 and c.refresh.call_count==0 and c.vehicles.call_count==0
         for private in (PHONE,"123456","private-token"): assert private not in caplog.text
+
+def test_actual_vendor_message_is_preserved_without_phrase_list():
+    from custom_components.vehicle_bridge.geely_sdk import _response_diagnostic, EVSE_PROFILE
+    # Wording deliberately not covered by the old phrase vocabulary.
+    message="该事项暂不能在当前入口办理，请从手机客户端的账户中心继续。"
+    result=_response_diagnostic({"code":"fail","message":message},EVSE_PROFILE)
+    assert "top.message: "+message in result
+    english="The verification context has been superseded by a previous submission."
+    result=_response_diagnostic({"code":"fail","message":english},EVSE_PROFILE)
+    assert english in result
+
+def test_message_redaction_known_secret_and_markup():
+    from custom_components.vehicle_bridge.geely_sdk import _redact_error_message
+    message="具体失败原因：自定义说明。验证码：无效；mobile=13900000000 otp=123456 token=shortsecret https://private.example/<evil> secretvalue ABCDEFGH12345678901234 private@example.com"
+    redacted=_redact_error_message(message,("secretvalue",))
+    assert "具体失败原因：自定义说明。验证码：无效" in redacted
+    for v in ("13900000000","123456","shortsecret","private.example","secretvalue","ABCDEFGH12345678901234","private@example.com","<evil>"):
+        assert v not in redacted
