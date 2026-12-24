@@ -75,10 +75,12 @@
     "step": {
       "init": {
         "title": "车辆查询设置",
-        "description": "只在本地查看上次查询的原始坐标：{coordinate_sample}（纬度, 经度，坐标系未知）。请先与你已知的实际位置和坐标系核对；不要发送截图中的坐标。修改设置不会重新登录，不会绕过最少30分钟间隔。",
+        "description": "本地原始坐标：{coordinate_sample}（纬度, 经度）。当前在线原码：{online_code}。DTSP 可优先测试 GCJ-02；请与 App 实际位置对照。在线原码请选择与同期 App 一致的含义。设置不重新登录，也不发起额外查询。",
         "data": {
           "interval": "查询间隔（分钟）",
-          "verified_wgs84": "已独立确认坐标是 WGS84，启用地图位置"
+          "verified_wgs84": "已独立确认坐标是 WGS84，启用地图位置",
+          "coordinate_mode": "定位坐标系",
+          "online_encoding": "在线状态码（对照 App）"
         }
       }
     },
