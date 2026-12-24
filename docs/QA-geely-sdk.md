@@ -1,0 +1,19 @@
+# 0.4.0b1 星愿账号接入候选版 · 安全及验证边界
+
+## 来源与授权
+
+- [lyj5812/geely-galaxy 6e4af415c32c07c5e4f5c22b8fdcd37c7b0e44e9](https://github.com/lyj5812/geely-galaxy) MIT：国内 Galaxy 登录、刷新、绑定车辆和 VC 缓存查询接口事实。
+- [jiusanzhou/evse-hub-ha 4f50760cc2f73afb0c6c6be95062e2826296c200](https://github.com/jiusanzhou/evse-hub-ha) MIT：官方验证码配置、人工滑块和后端 pass 与 certifyId 验证方式；充电桩协议和控制不接入。
+- 仅参考接口结构，重新实现受限适配器，保留许可声明。本仓库不分发 OEM 固定签名参数；首次实名认证前经用户明确选择，从固定 raw GitHub URL 校验 SHA-256 后，AST 只提取 user/vc 字面数据。不 import/eval/exec 上游，不自动下载新版本，不读取其他集成。仅本地保存两个必要参数与会话，不上传账号凭证。
+
+## CAPTCHA 和数据流
+
+- 手机号/SMS 仅由本人在 HA 配置流输入；人工滑块页面仅有单次高熵 capability URL、5分钟超时，接受同源 JSON 且不接收身份信息。页面内官方脚本运行在不含 allow-same-origin 的 iframe 中，不提供代理、自动求解、重放挑战、绕过 TLS 或后端验证；官方验证码失败则停止。
+- 服务端验证必须明确 pass=true 和有效 certifyId，再发送一次短信。需要真实验证码，不自动重试。
+- TLS、拒绝重定向、固定域名及路径、单次请求限制和响应大小限制。仅验证用户绑定列表中明确所选 VIN，状态请求 body 必须固定 local；不允许 control/wake、积分/签到、充电、XCHANGER fallback 等动作。
+- 本地保存必要用户授权会话及解析后的快照。刷新后轮换令牌即保存；实际 token 权限由厂商决定，不能称为厂商只读 token。诊断不含账号、令牌、参数、VIN 或定位。
+- 30分钟常规刷新，临时10分钟调试最多30分钟，HTTP 429 退避1小时，鉴权或不匹配暂停；无额外车辆调用。
+
+## 测试和剩余验证
+
+采用 HA Core 2026.12.0、Python 3.14 与合成 HTTP 请求/响应。覆盖固定参数只读解析及哈希检查、真实挑战失败阻止 SMS、登录/绑定车、严格 local 查询、轮换 token 保存、拒绝其他车辆/路径、真实 HA config flow、原生传感器及查询间隔、单次 CAPTCHA capability 与同源约束、全部奇瑞与旧模式回归。厂商实车尚未发起请求；不能保证 Android 旧客户端兼容 2026 款星愿或验证码组件在实际 HA 域名中运行。未验证 GPS/胎压不会硬编。等待车主在自己的 HA 内测试。
