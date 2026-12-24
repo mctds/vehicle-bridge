@@ -98,7 +98,7 @@ async def test_native_geely_login_and_entities(hass):
     flow=await hass.config_entries.flow.async_init(DOMAIN,context={"source":SOURCE_USER})
     form=await hass.config_entries.flow.async_configure(flow["flow_id"],{"brand":"geely","mode":"geely_sdk"})
     assert form["step_id"]=="geely_account"
-    with patch("custom_components.vehicle_bridge.config_flow.load_parameters",return_value=PARAMS),patch("custom_components.vehicle_bridge.config_flow.GeelyClient") as cls,patch("custom_components.vehicle_bridge.config_flow.new_challenge",return_value="synthetic-challenge"),patch("custom_components.vehicle_bridge.config_flow.consume",return_value=PROOF):
+    with patch("custom_components.vehicle_bridge.config_flow.load_parameters",return_value=PARAMS),patch("custom_components.vehicle_bridge.config_flow.GeelyClient") as cls,patch("custom_components.vehicle_bridge.config_flow.new_challenge",return_value="synthetic-challenge"),patch("custom_components.vehicle_bridge.config_flow.consume",side_effect=[None,PROOF]),patch("custom_components.vehicle_bridge.config_flow.challenge_exists",return_value=True),patch("custom_components.vehicle_bridge.config_flow.get_url",return_value="http://ha.local:8123"):
         client=cls.return_value
         client.captcha_config.return_value=CAPTCHA
         client.send_sms.return_value="certified"
@@ -106,7 +106,12 @@ async def test_native_geely_login_and_entities(hass):
         client.vehicles.return_value=[VIN]
         form=await hass.config_entries.flow.async_configure(flow["flow_id"],{"phone":PHONE,"approve_source":True})
         assert form["step_id"]=="geely_captcha"
-        form=await hass.config_entries.flow.async_configure(flow["flow_id"],{})
+        assert form["type"]==FlowResultType.EXTERNAL_STEP
+        assert form["url"]=="http://ha.local:8123/api/vehicle_bridge/geely_captcha/synthetic-challenge"
+        form=await hass.config_entries.flow.async_configure(flow["flow_id"])
+        assert form["type"]==FlowResultType.EXTERNAL_STEP_DONE
+        assert client.send_sms.call_count==0
+        form=await hass.config_entries.flow.async_configure(flow["flow_id"])
         assert form["step_id"]=="geely_sms"
         form=await hass.config_entries.flow.async_configure(flow["flow_id"],{"sms_code":"123456"})
         assert form["step_id"]=="geely_vehicle"
@@ -154,3 +159,20 @@ async def test_local_captcha_capability_once_and_origin(hass):
         expired=new_challenge(hass,CAPTCHA)
     hass.data[STORE][expired]["expires"]=0
     assert (await view.get(SimpleNamespace(**common,query={}),expired)).status==404
+
+
+@pytest.mark.asyncio
+async def test_callback_advances_only_linked_flow(hass):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+    from homeassistant.components.http import KEY_HASS
+    from custom_components.vehicle_bridge.geely_captcha import GeelyCaptchaView,new_challenge
+    with patch.object(hass,"http",MagicMock(),create=True):
+        cap=new_challenge(hass,CAPTCHA,"flow-only-1")
+    request=SimpleNamespace(app={KEY_HASS:hass},scheme="http",host="ha.local:8123",
+        headers={"Origin":"http://ha.local:8123"},content_type="application/json",content_length=128,json=AsyncMock(return_value=PROOF))
+    with patch.object(hass.config_entries.flow,"async_configure",AsyncMock(return_value={"type":FlowResultType.EXTERNAL_STEP_DONE})) as advance:
+        assert (await GeelyCaptchaView().post(request,cap)).status==204
+        advance.assert_awaited_once_with(flow_id="flow-only-1")
+        assert (await GeelyCaptchaView().post(request,cap)).status==404
+        assert advance.await_count==1
