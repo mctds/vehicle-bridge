@@ -18,3 +18,8 @@
 使用 Python 3.14 / HA Core 2026.12.0 和固定 SDK；合成数据与模拟 HTTP。不将合成数据写成实车效果。
 
 包含原始 16 项回归及新增 App 状态解析、实体注册表升级和不重新登录的选项测试。
+
+
+## 0.3.0b3 follow-up
+
+Online numeric semantics require owner confirmation from current App status. Configuration shows only the current 0/1 code. Owner-selected mapping accepts known values and leaves unknown unavailable; default unverified. Coordinate selection is explicit; the same DTSP endpoint is used by a community project with GCJ-02, but the actual model must be compared with known location. BSD-licensed eviltransform (pinned commit in coordinate.py) converts GCJ-02 locally. No additional OEM requests or external coordinate service. Synthetic round-trip and unknown code regression tests added.
