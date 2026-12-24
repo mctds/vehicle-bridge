@@ -40,10 +40,10 @@
       },
       "geely_account": {
         "title": "吉利银河 App 短信登录",
-        "description": "使用自己绑定车辆的银河 App 手机号，先在本地 HA 完成人工滑块，再输入短信验证码。登录可能影响原 App 登录态。首次需从固定 GitHub 源码读取两个公开的客户端签名参数，仅解析经哈希核对的字面数据，不执行源码或传送账号。",
+        "description": "实验性短信鉴权：从两个经审查的固定 GitHub 项目读取必要协议参数，不执行源码。本人完成官方滑块及短信验证；候选令牌仅短期有效，续期尚未验证。",
         "data": {
           "phone": "吉利银河账号手机号",
-          "approve_source": "允许从固定开源地址读取客户端协议参数"
+          "approve_source": "允许读取固定 geely-galaxy 与 EVSE Hub 客户端协议参数"
         }
       },
       "geely_captcha": {
