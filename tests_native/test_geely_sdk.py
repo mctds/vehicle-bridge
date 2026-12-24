@@ -103,6 +103,7 @@ async def test_native_geely_login_and_entities(hass):
         client.captcha_config.return_value=CAPTCHA
         client.send_sms.return_value="certified"
         client.login.return_value=SESSION
+        client.session=SESSION
         client.vehicles.return_value=[VIN]
         form=await hass.config_entries.flow.async_configure(flow["flow_id"],{"phone":PHONE,"approve_source":True})
         assert form["step_id"]=="geely_captcha"
@@ -116,6 +117,7 @@ async def test_native_geely_login_and_entities(hass):
         form=await hass.config_entries.flow.async_configure(flow["flow_id"],{"sms_code":"123456"})
         assert form["step_id"]=="geely_vehicle"
         assert client.send_sms.call_count==1 and client.login.call_count==1
+        assert client.refresh.call_count==1 and client.vehicles.call_count==1
     with patch("custom_components.vehicle_bridge.coordinator.poll_geely",return_value=GeelyPoll(state=ok(STATUS_PAYLOAD),session=SESSION)) as query:
         result=await hass.config_entries.flow.async_configure(flow["flow_id"],{"vehicle":"0","interval":30,"debug_enabled":False})
         assert result["type"]==FlowResultType.CREATE_ENTRY
@@ -176,3 +178,42 @@ async def test_callback_advances_only_linked_flow(hass):
         advance.assert_awaited_once_with(flow_id="flow-only-1")
         assert (await GeelyCaptchaView().post(request,cap)).status==404
         assert advance.await_count==1
+
+def test_login_refresh_before_vc_and_error_stage():
+    client=GeelyClient(PARAMS,DEVICE,opener=MockOpener(
+        (LOGIN,ok({"centerTokenDto":{"token":"first-access","refreshToken":"first-refresh"}})),
+        (REFRESH,ok({"centerTokenDto":{"token":"fresh-access","refreshToken":"fresh-refresh"}})),
+        (LIST,ok([{"vin":VIN}]))))
+    client.login(PHONE,"123456","certified")
+    client.refresh()
+    assert client.vehicles()==[VIN]
+    assert client.session["token"]=="fresh-access"
+    assert client.opener.calls[-1][1].get_header("Token")=="fresh-access"
+    denied=GeelyClient(PARAMS,DEVICE,opener=MockOpener((LOGIN,{"code":"A00004","data":None})))
+    with pytest.raises(GeelyError) as caught:
+        denied.login(PHONE,"123456","certified")
+    assert caught.value.stage=="mobileCodeLogin" and caught.value.code=="A00004"
+    assert PHONE not in str(caught.value) and "123456" not in str(caught.value)
+    missing=GeelyClient(PARAMS,DEVICE,opener=MockOpener((LOGIN,ok({"centerTokenDto":{"token":"first-access"}}))))
+    with pytest.raises(GeelyError) as caught:
+        missing.login(PHONE,"123456","certified")
+    assert caught.value.stage=="refresh_token_missing"
+
+@pytest.mark.asyncio
+async def test_sms_failure_visible_without_translation(hass,caplog):
+    flow=await hass.config_entries.flow.async_init(DOMAIN,context={"source":SOURCE_USER})
+    await hass.config_entries.flow.async_configure(flow["flow_id"],{"brand":"geely","mode":"geely_sdk"})
+    with patch("custom_components.vehicle_bridge.config_flow.load_parameters",return_value=PARAMS),patch("custom_components.vehicle_bridge.config_flow.GeelyClient") as cls,patch("custom_components.vehicle_bridge.config_flow.new_challenge",return_value="synthetic-challenge"),patch("custom_components.vehicle_bridge.config_flow.consume",side_effect=[None,PROOF]),patch("custom_components.vehicle_bridge.config_flow.challenge_exists",return_value=True),patch("custom_components.vehicle_bridge.config_flow.get_url",return_value="http://ha.local:8123"):
+        c=cls.return_value
+        c.captcha_config.return_value=CAPTCHA
+        c.send_sms.return_value="certified"
+        c.login.side_effect=GeelyError("mobileCodeLogin","A00004")
+        await hass.config_entries.flow.async_configure(flow["flow_id"],{"phone":PHONE,"approve_source":True})
+        await hass.config_entries.flow.async_configure(flow["flow_id"])
+        await hass.config_entries.flow.async_configure(flow["flow_id"])
+        result=await hass.config_entries.flow.async_configure(flow["flow_id"],{"sms_code":"123456"})
+        assert result["type"]==FlowResultType.ABORT
+        assert result["reason"]=="geely_failed_mobileCodeLogin_A00004"
+        assert c.login.call_count==1
+        assert c.refresh.call_count==0
+        assert PHONE not in caplog.text and "123456" not in caplog.text
