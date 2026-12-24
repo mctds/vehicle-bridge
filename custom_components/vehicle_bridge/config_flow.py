@@ -213,13 +213,13 @@ class VehicleBridgeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         code=e.code
         _LOGGER.warning("吉利银河流程失败：stage=%s code=%s",stage,code)
         if stage=="mobileCodeLogin" and e.diagnostic:
-            # Controlled diagnostic tokens/phrases only. Use a dynamic label,
+            # Redacted vendor message, shown only as plain-text local label.
             # which remains readable even if frontend translations are stale.
             label=f"{stage} / {code}｜{e.diagnostic}"
             return self.async_show_form(step_id="geely_failure",data_schema=vol.Schema({
                 vol.Required("diagnostic",default="done"):SelectSelector(SelectSelectorConfig(
                     options=[SelectOptionDict(value="done",label=label)],mode=SelectSelectorMode.LIST)),
-            }),description_placeholders={"diagnostic":label})
+            }))
         return self.async_abort(reason=f"geely_failed_{stage}_{code}",description_placeholders={"stage":stage,"code":code})
 
     async def async_step_geely_failure(self,user_input=None):
