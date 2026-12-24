@@ -48,7 +48,7 @@
       },
       "geely_captcha": {
         "title": "人工验证码",
-        "description": "请打开[吉利官方滑块验证]({url})，人工完成滑块，然后返回此页面点击提交，发送短信。链接仅5分钟有效，验证失败请停止，勿反复尝试。"
+        "description": "点击打开网站按钮，手动完成吉利官方滑块。成功后返回 HA 等待短信验证页面。"
       },
       "geely_sms": {
         "title": "填写短信验证码",
@@ -92,7 +92,9 @@
       "geely_failed": "吉利银河请求未确认：{stage} / {code}。请检查官方 App，不自动重试。",
       "geely_source_or_network": "固定协议来源、网络或证书异常，已停止。",
       "geely_sms_expired": "短信验证已过期，请稍后重新添加。",
-      "geely_rate_limit": "吉利银河服务限流，已停止操作。"
+      "geely_rate_limit": "吉利银河服务限流，已停止操作。",
+      "geely_url_unavailable": "未配置可访问的 HA 地址。在设置 → 系统 → 网络设置 Home Assistant URL 后重试。",
+      "geely_captcha_expired": "滑块链接过期或结果未收到，请稍后重新添加。"
     }
   },
   "selector": {
