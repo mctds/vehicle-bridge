@@ -118,6 +118,7 @@ async def test_native_geely_login_and_entities(hass):
         assert form["step_id"]=="geely_vehicle"
         assert client.send_sms.call_count==1 and client.login.call_count==1
         assert client.refresh.call_count==1 and client.vehicles.call_count==1
+        assert cls.call_count==1
     with patch("custom_components.vehicle_bridge.coordinator.poll_geely",return_value=GeelyPoll(state=ok(STATUS_PAYLOAD),session=SESSION)) as query:
         result=await hass.config_entries.flow.async_configure(flow["flow_id"],{"vehicle":"0","interval":30,"debug_enabled":False})
         assert result["type"]==FlowResultType.CREATE_ENTRY
@@ -217,3 +218,45 @@ async def test_sms_failure_visible_without_translation(hass,caplog):
         assert c.login.call_count==1
         assert c.refresh.call_count==0
         assert PHONE not in caplog.text and "123456" not in caplog.text
+
+
+def test_auth_cookie_origin_only_and_not_persisted():
+    from custom_components.vehicle_bridge.geely_sdk import _AuthCookiePolicy
+    from http.cookiejar import CookieJar, Cookie
+    from urllib.request import Request
+    jar=CookieJar(policy=_AuthCookiePolicy())
+    cookie=Cookie(0,"session","synthetic-cookie",None,False,".geely.com",True,True,"/",True,True,
+                  None,True,None,None,{},False)
+    auth=Request(USER+SMS)
+    assert jar._policy.set_ok(cookie,auth)
+    jar.set_cookie(cookie)
+    jar.add_cookie_header(auth)
+    assert auth.get_header("Cookie")=="session=synthetic-cookie"
+    for url in (VC+LIST, "https://raw.githubusercontent.com/example", "http://galaxy-user-api.geely.com"+LOGIN):
+        other=Request(url)
+        jar.add_cookie_header(other)
+        assert other.get_header("Cookie") is None
+        assert not jar._policy.set_ok(cookie,other)
+    client=GeelyClient(PARAMS,DEVICE,opener=MockOpener())
+    assert "cookie" not in json.dumps(client.session).lower()
+
+@pytest.mark.parametrize("message,expected", [
+    ("验证码已过期：13900000000","sms_expired"),
+    ("验证码错误：123456","sms_invalid"),
+    ("操作太频繁","rate_limited"),
+    ("风控拒绝","risk_denied"),
+    ("会话过期","session_bad"),
+    ("版本过低","app_version"),
+    ("unrecognized sensitive content 13900000000","fail"),
+])
+def test_safe_fail_category(message, expected):
+    network=MockOpener((LOGIN,{"code":"fail","msg":message}))
+    client=GeelyClient(PARAMS,DEVICE,opener=network)
+    with pytest.raises(GeelyError) as caught:
+        client.login(PHONE,"123456","certified")
+    assert caught.value.code==expected
+    assert caught.value.stage=="mobileCodeLogin"
+    assert message not in str(caught.value)
+    assert len(network.calls)==1
+    assert list(parse_qs(urlsplit(network.calls[0][1].full_url).query))==[
+        "mobile","verificationCode","certifyId","deviceType","appVersion","deviceId","deviceModel"]
