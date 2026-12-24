@@ -260,3 +260,55 @@ def test_safe_fail_category(message, expected):
     assert len(network.calls)==1
     assert list(parse_qs(urlsplit(network.calls[0][1].full_url).query))==[
         "mobile","verificationCode","certifyId","deviceType","appVersion","deviceId","deviceModel"]
+
+
+def test_evse_profile_pinned_literals_and_no_refresh():
+    from custom_components.vehicle_bridge.geely_sdk import EVSE_PROFILE,evse_parameters
+    auth=b'GALAXY_KEY="123456789"\n_DEFAULT_GEELY_GALAXY_SECRET: str = "synthetic-parameter-user"\nraise RuntimeError("never execute")'
+    with patch("custom_components.vehicle_bridge.geely_sdk.EVSE_AUTH_SHA256",hashlib.sha256(auth).hexdigest()):
+        params=evse_parameters(PARAMS,auth)
+        assert params["profile"]==EVSE_PROFILE
+        assert params["vc"]==PARAMS["vc"]
+        with pytest.raises(Rejected): evse_parameters(PARAMS,auth+b"modified")
+    net=MockOpener((CONFIG,ok({"captchaId":CAPTCHA})),(VALIDATE,ok({"pass":True,"certifyId":"certified"})),
+        (SMS,ok(None)),(LOGIN,ok({"centerTokenDto":{"token":"center-only"}})),(LIST,ok([{"vin":VIN}])))
+    c=GeelyClient(params,DEVICE,opener=net)
+    with pytest.raises(GeelyError): c.login(PHONE,"123456","certified")
+    assert len(net.calls)==0
+    assert c.captcha_config()==CAPTCHA
+    certify=c.send_sms(PHONE,CAPTCHA,PROOF)
+    with pytest.raises(GeelyError): c.login(PHONE,"123456","wrong-proof")
+    session=c.login(PHONE,"123456",certify)
+    assert session["token"]=="center-only" and "refresh_token" not in session
+    assert session["expires_at"]<=time.time()+1500
+    assert [x[0] for x in net.calls]==[CONFIG,VALIDATE,SMS,LOGIN]
+    request=net.calls[-1][1]
+    assert request.data==b""
+    assert set(parse_qs(urlsplit(request.full_url).query))=={"mobile","verificationCode"}
+    assert json.loads(net.calls[1][1].data)["clientType"]=="ios"
+    assert c.vehicles()==[VIN]
+    assert not net.replies
+    with pytest.raises(GeelyError): c.refresh()
+    with pytest.raises(GeelyError): c.login(PHONE,"123456",certify)
+    assert [x[0] for x in net.calls]==[CONFIG,VALIDATE,SMS,LOGIN,LIST]
+    denied=poll_geely(params,DEVICE,{**session,"expires_at":1},VIN,opener=MockOpener())
+    assert denied.error.stage=="refresh_unverified"
+
+@pytest.mark.asyncio
+async def test_alternate_flow_never_calls_unverified_refresh(hass):
+    from custom_components.vehicle_bridge.geely_sdk import EVSE_PROFILE
+    flow=await hass.config_entries.flow.async_init(DOMAIN,context={"source":SOURCE_USER})
+    await hass.config_entries.flow.async_configure(flow["flow_id"],{"brand":"geely","mode":"geely_sdk"})
+    with patch("custom_components.vehicle_bridge.config_flow.load_parameters",return_value={**PARAMS,"profile":EVSE_PROFILE}),patch("custom_components.vehicle_bridge.config_flow.GeelyClient") as cls,patch("custom_components.vehicle_bridge.config_flow.new_challenge",return_value="synthetic-challenge"),patch("custom_components.vehicle_bridge.config_flow.consume",side_effect=[None,PROOF]),patch("custom_components.vehicle_bridge.config_flow.challenge_exists",return_value=True),patch("custom_components.vehicle_bridge.config_flow.get_url",return_value="http://ha.local:8123"):
+        c=cls.return_value
+        c.captcha_config.return_value=CAPTCHA
+        c.send_sms.return_value="certified"
+        c.session={"token":"center-only","expires_at":time.time()+1500}
+        c.vehicles.return_value=[VIN]
+        await hass.config_entries.flow.async_configure(flow["flow_id"],{"phone":PHONE,"approve_source":True})
+        await hass.config_entries.flow.async_configure(flow["flow_id"])
+        await hass.config_entries.flow.async_configure(flow["flow_id"])
+        result=await hass.config_entries.flow.async_configure(flow["flow_id"],{"sms_code":"123456"})
+        assert result["step_id"]=="geely_vehicle"
+        assert c.refresh.call_count==0
+        assert c.login.call_count==1 and c.vehicles.call_count==1
