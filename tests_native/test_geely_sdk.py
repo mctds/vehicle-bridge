@@ -312,3 +312,51 @@ async def test_alternate_flow_never_calls_unverified_refresh(hass):
         assert result["step_id"]=="geely_vehicle"
         assert c.refresh.call_count==0
         assert c.login.call_count==1 and c.vehicles.call_count==1
+
+
+def test_failure_diagnostics_allowlisted_nested_fields_and_no_private_text():
+    from custom_components.vehicle_bridge.geely_sdk import _response_diagnostic, EVSE_PROFILE
+    response={"code":"fail","msg":"登录失败 13900000000 123456 synthetic-secret-token",
+              "data":{"errorCode":"A00004","message":"客户端版本过低 请升级 app 13900000000",
+              "details":{"errorMsg":"设备信息校验失败 http://private.example abcdefghijkl",
+                         "subCode":"123456","token":"private-token"},"vin":"SYNTHETXC12345678"},
+              "private":"示例姓名"}
+    result=_response_diagnostic(response,EVSE_PROFILE)
+    assert "A00004" in result and "客户端版本" in result and "版本过低" in result
+    assert "HTTP 200" in result and "中心授权候选" in result and "data.message" in result
+    for private in ("13900000000","123456","synthetic-secret-token","private.example","private-token","SYNTHETXC12345678","示例姓名","abcdefghijkl"):
+        assert private not in result
+    generic=_response_diagnostic({"code":"fail","data":None},EVSE_PROFILE)
+    assert "未返回可识别的失败说明" in generic and "业务码=fail" in generic
+
+def test_login_failure_attaches_only_controlled_diagnostic():
+    network=MockOpener((LOGIN,{"code":"fail","data":{"errorCode":"A00004","message":"设备异常：123456 private-token"}}))
+    with pytest.raises(GeelyError) as caught:
+        GeelyClient(PARAMS,DEVICE,opener=network).login(PHONE,"123456","certified")
+    assert "设备异常" in caught.value.diagnostic and "A00004" in caught.value.diagnostic
+    assert "private-token" not in caught.value.diagnostic and "123456" not in caught.value.diagnostic
+    assert len(network.calls)==1
+
+@pytest.mark.asyncio
+async def test_native_diagnostic_form_close_never_retries(hass,caplog):
+    from custom_components.vehicle_bridge.geely_sdk import _response_diagnostic,EVSE_PROFILE
+    flow=await hass.config_entries.flow.async_init(DOMAIN,context={"source":SOURCE_USER})
+    await hass.config_entries.flow.async_configure(flow["flow_id"],{"brand":"geely","mode":"geely_sdk"})
+    diagnostic=_response_diagnostic({"code":"fail","data":{"errorCode":"A00004","message":"设备异常 13900000000 123456 private-token"}},EVSE_PROFILE)
+    with patch("custom_components.vehicle_bridge.config_flow.load_parameters",return_value={**PARAMS,"profile":EVSE_PROFILE}),patch("custom_components.vehicle_bridge.config_flow.GeelyClient") as cls,patch("custom_components.vehicle_bridge.config_flow.new_challenge",return_value="synthetic-challenge"),patch("custom_components.vehicle_bridge.config_flow.consume",side_effect=[None,PROOF]),patch("custom_components.vehicle_bridge.config_flow.challenge_exists",return_value=True),patch("custom_components.vehicle_bridge.config_flow.get_url",return_value="http://ha.local:8123"):
+        c=cls.return_value
+        c.captcha_config.return_value=CAPTCHA
+        c.send_sms.return_value="certified"
+        c.login.side_effect=GeelyError("mobileCodeLogin","fail",diagnostic=diagnostic)
+        await hass.config_entries.flow.async_configure(flow["flow_id"],{"phone":PHONE,"approve_source":True})
+        await hass.config_entries.flow.async_configure(flow["flow_id"])
+        await hass.config_entries.flow.async_configure(flow["flow_id"])
+        result=await hass.config_entries.flow.async_configure(flow["flow_id"],{"sms_code":"123456"})
+        assert result["type"]==FlowResultType.FORM and result["step_id"]=="geely_failure"
+        assert "A00004" in result["description_placeholders"]["diagnostic"]
+        assert "设备异常" in result["description_placeholders"]["diagnostic"]
+        assert "private-token" not in result["description_placeholders"]["diagnostic"]
+        finished=await hass.config_entries.flow.async_configure(flow["flow_id"],{"diagnostic":"done"})
+        assert finished["type"]==FlowResultType.ABORT and finished["reason"]=="geely_diagnostic_done"
+        assert c.login.call_count==1 and c.send_sms.call_count==1 and c.refresh.call_count==0 and c.vehicles.call_count==0
+        for private in (PHONE,"123456","private-token"): assert private not in caplog.text
