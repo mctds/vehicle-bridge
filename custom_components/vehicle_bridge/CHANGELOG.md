@@ -1,3 +1,9 @@
+## 0.4.0b2
+
+- Use Home Assistant native external-step verification button, independent of translation cache text.
+- Bind one-time slider callback to its original config flow; advance to external-done before validating proof and sending SMS. No automatic CAPTCHA solve or extra request.
+- Validate available Home Assistant URL and preserve the isolation and callback origin rules.
+
 ## 0.4.0b1 (pre-release)
 
 - Geely Galaxy China experimental SMS account flow, with manual owner-completed official slider, one-use session-bound local handoff, server-side challenge verification and single SMS submission.

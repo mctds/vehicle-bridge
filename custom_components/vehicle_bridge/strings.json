@@ -48,7 +48,7 @@
       },
       "geely_captcha": {
         "title": "Human verification",
-        "description": "Open the [official Geely slider]({url}), complete it manually, then return and submit to request an SMS. The one-use link expires after five minutes. Stop if verification fails."
+        "description": "Use the Open website button to complete the official slider manually; then return to HA and wait for the SMS form."
       },
       "geely_sms": {
         "title": "Enter SMS code",
@@ -92,7 +92,9 @@
       "geely_failed": "Geely request not confirmed: {stage} / {code}. Check the official App; no automatic retry.",
       "geely_source_or_network": "Pinned source, network or TLS validation failed; stopped.",
       "geely_sms_expired": "SMS verification expired; start again later.",
-      "geely_rate_limit": "Galaxy service rate limited; stopped."
+      "geely_rate_limit": "Galaxy service rate limited; stopped.",
+      "geely_url_unavailable": "No reachable Home Assistant URL configured. Set it in Settings → System → Network.",
+      "geely_captcha_expired": "Captcha link expired or proof not received. Start again later."
     }
   },
   "selector": {

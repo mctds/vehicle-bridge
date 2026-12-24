@@ -6,6 +6,7 @@ import uuid
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.core import callback
+from homeassistant.helpers.network import get_url, NoURLAvailableError
 from homeassistant.helpers.selector import (
     BooleanSelector, NumberSelector, NumberSelectorConfig, NumberSelectorMode,
     SelectSelector, SelectSelectorConfig, SelectSelectorMode, SelectOptionDict,
@@ -16,7 +17,7 @@ from .const import BRANDS, DEFAULT_INTERVAL, DOMAIN, DEBUG_DURATION
 from .transport import loads, validate, Rejected, TooMany, NetworkError
 from .chery_sdk import login_chery, CheryAuthError, UnsupportedVehicle
 from .geely_sdk import GeelyClient, GeelyError, load_parameters
-from .geely_captcha import new_challenge, consume, ROOT
+from .geely_captcha import new_challenge, consume, challenge_exists, ROOT
 
 def coordinate_selector():
     return SelectSelector(SelectSelectorConfig(options=[
@@ -55,6 +56,8 @@ class VehicleBridgeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._geely_phone = None
         self._geely_captcha_id = None
         self._geely_challenge = None
+        self._geely_captcha_url = None
+        self._geely_proof = None
         self._geely_certify = None
         self._geely_session = None
         self._geely_cars = []
@@ -223,11 +226,18 @@ class VehicleBridgeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         def get_captcha_config():
                             return GeelyClient(self._geely_params,self._geely_device).captcha_config()
                         self._geely_captcha_id=await self.hass.async_add_executor_job(get_captcha_config)
-                        self._geely_challenge=new_challenge(self.hass,self._geely_captcha_id)
+                        self._geely_challenge=new_challenge(self.hass,self._geely_captcha_id,self.flow_id)
+                        try:
+                            base=get_url(self.hass,prefer_external=False,allow_ip=True,require_current_request=True)
+                        except NoURLAvailableError:
+                            base=get_url(self.hass,prefer_external=False,allow_ip=True)
+                        self._geely_captcha_url=base.rstrip("/") + ROOT + "/" + self._geely_challenge
                     except GeelyError as e:
                         return self.async_abort(reason="geely_failed",description_placeholders={"stage":e.stage,"code":e.code})
                     except TooMany:
                         return self.async_abort(reason="geely_rate_limit")
+                    except NoURLAvailableError:
+                        return self.async_abort(reason="geely_url_unavailable")
                     except (NetworkError,Rejected,ValueError,KeyError):
                         return self.async_abort(reason="geely_source_or_network")
                     return await self.async_step_geely_captcha()
@@ -237,28 +247,33 @@ class VehicleBridgeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         }),errors=errors)
 
     async def async_step_geely_captcha(self,user_input=None):
-        errors={}
-        if user_input is not None:
-            proof=consume(self.hass,self._geely_challenge)
-            if proof is None:
-                errors["base"]="geely_captcha_pending"
-            else:
-                try:
-                    def validate_and_send():
-                        return GeelyClient(self._geely_params,self._geely_device).send_sms(self._geely_phone,self._geely_captcha_id,proof)
-                    self._geely_certify=await self.hass.async_add_executor_job(validate_and_send)
-                    self._geely_sms_deadline=time.monotonic()+300
-                except GeelyError as e:
-                    return self.async_abort(reason="geely_failed",description_placeholders={"stage":e.stage,"code":e.code})
-                except TooMany:
-                    return self.async_abort(reason="geely_rate_limit")
-                except (NetworkError,Rejected):
-                    return self.async_abort(reason="geely_source_or_network")
-                return await self.async_step_geely_sms()
-        # Relative link stays on the very same HA origin (no LAN detection,
-        # reverse proxy, or external tunnel). Explicit session token only.
-        return self.async_show_form(step_id="geely_captcha",data_schema=vol.Schema({}),
-            description_placeholders={"url":ROOT+"/"+self._geely_challenge},errors=errors)
+        # Native HA external step always supplies the browser-open button,
+        # independent of a cached translation or missing Markdown link.
+        proof=consume(self.hass,self._geely_challenge)
+        if proof is not None:
+            self._geely_proof=proof
+            return self.async_external_step_done(next_step_id="geely_sms_prepare")
+        if not challenge_exists(self.hass,self._geely_challenge):
+            return self.async_external_step_done(next_step_id="geely_sms_prepare")
+        return self.async_external_step(step_id="geely_captcha",url=self._geely_captcha_url)
+
+    async def async_step_geely_sms_prepare(self,user_input=None):
+        proof=self._geely_proof
+        self._geely_proof=None
+        if proof is None:
+            return self.async_abort(reason="geely_captcha_expired")
+        try:
+            def validate_and_send():
+                return GeelyClient(self._geely_params,self._geely_device).send_sms(self._geely_phone,self._geely_captcha_id,proof)
+            self._geely_certify=await self.hass.async_add_executor_job(validate_and_send)
+            self._geely_sms_deadline=time.monotonic()+300
+        except GeelyError as e:
+            return self.async_abort(reason="geely_failed",description_placeholders={"stage":e.stage,"code":e.code})
+        except TooMany:
+            return self.async_abort(reason="geely_rate_limit")
+        except (NetworkError,Rejected):
+            return self.async_abort(reason="geely_source_or_network")
+        return await self.async_step_geely_sms()
 
     async def async_step_geely_sms(self,user_input=None):
         errors={}

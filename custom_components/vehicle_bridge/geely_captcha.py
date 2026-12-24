@@ -19,7 +19,7 @@ def _pending(hass):
             del pending[k]
     return pending
 
-def new_challenge(hass, captcha_id):
+def new_challenge(hass, captcha_id, flow_id=None):
     pending=_pending(hass)
     if len(pending)>=4: raise GeelyError("captcha_busy")
     if not re.fullmatch(r"[a-f0-9]{32}",captcha_id): raise GeelyError("captcha")
@@ -27,7 +27,7 @@ def new_challenge(hass, captcha_id):
         hass.http.register_view(GeelyCaptchaView())
         hass.data[STORE+"_views"]=True
     token=secrets.token_urlsafe(32)
-    pending[token]={"expires":time.monotonic()+TTL,"captcha_id":captcha_id,"proof":None}
+    pending[token]={"expires":time.monotonic()+TTL,"captcha_id":captcha_id,"proof":None,"flow_id":flow_id}
     return token
 
 def consume(hass,token):
@@ -37,6 +37,9 @@ def consume(hass,token):
         del pending[token]
         return current["proof"]
     return None
+
+def challenge_exists(hass,token):
+    return token in _pending(hass)
 
 def html_response(html,csp):
     return web.Response(text=html,content_type="text/html",headers={
@@ -84,7 +87,7 @@ button.onclick=()=>{{if(widget){{if(typeof widget.verify==="function")widget.ver
 <script nonce="{nonce}">const frame=document.getElementById("challenge"),status=document.getElementById("status");let sent=false;
 window.addEventListener("message",async evt=>{{if(evt.source!==frame.contentWindow||evt.origin!=="null"||evt.data?.type!=="geely-human-proof"||sent)return;sent=true;
 try{{const r=await fetch({path},{{method:"POST",headers:{{"Content-Type":"application/json"}},body:JSON.stringify(evt.data.proof),credentials:"same-origin"}});
-status.textContent=r.ok?"已收到滑块结果。返回 HA 点击提交，等待官方验证并发送短信。":"结果未接受，请返回 HA 重新开始。";frame.remove();}}catch(_){{status.textContent="提交失败，请返回 HA。";}}}});
+status.textContent=r.ok?"已收到滑块结果。关闭此页面返回 HA，等待短信验证页面。":"结果未接受，请返回 HA 重新开始。";frame.remove();}}catch(_){{status.textContent="提交失败，请返回 HA。";}}}});
 </script>'''
         return html_response(HTML,f"default-src 'none'; script-src 'nonce-{nonce}'; connect-src 'self'; frame-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
@@ -98,4 +101,16 @@ status.textContent=r.ok?"已收到滑块结果。返回 HA 点击提交，等待
         try: proof=validate_proof(await request.json())
         except (ValueError,TypeError,GeelyError): return web.Response(status=400)
         current["proof"]=proof
+        if current.get("flow_id"):
+            # The random capability is tied in memory to exactly one native
+            # config flow. Advance only that flow and only once. The flow
+            # still validates the proof with Geely before sending SMS.
+            try:
+                result=await request.app[KEY_HASS].config_entries.flow.async_configure(flow_id=current["flow_id"])
+                if str(result.get("type"))!="external_done":
+                    _pending(request.app[KEY_HASS]).pop(session,None)
+                    return web.Response(status=409)
+            except Exception:
+                _pending(request.app[KEY_HASS]).pop(session,None)
+                return web.Response(status=409)
         return web.Response(status=204,headers={"Cache-Control":"no-store"})
