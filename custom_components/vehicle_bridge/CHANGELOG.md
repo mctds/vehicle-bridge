@@ -1,3 +1,11 @@
+## 0.3.0b2 (pre-release)
+
+- Chery account mode: App-aligned sensors, explicit enum mapping for DTSP and unknown-safe grouped door/window states; integrate pinned SDK tyre health parser.
+- Report time supports China App local time and numeric timestamps; tyre pressure in bar, tyre temperature in °C.
+- Optional fields are only created when validated data exists. Remove obsolete raw-code and fetched-time sensor registry entries for Chery SDK entries, preserving measurement identities.
+- Added local options for interval and explicit WGS84 verification without re-login. Diagnostic output contains no location or measurement values.
+- No change to SDK HTTP allowlist, authentication, polling minimum, demo or manual query modes. Real-data mapping requires owner verification.
+
 # 0.3.0b1 · 奇瑞汽车实车接入候选
 - 新增「奇瑞汽车账号登录（实验）」：本人手机号 + 已设置的账号登录密码，登录后选择已绑定 NTSP/DTSP 车辆。
 - 只读调用固定提交的 MIT chery-cloud-sdk 0.17.4；注入默认拒绝的 HTTPS 传输，仅开放 7 个鉴权及车辆列表/车况操作，无车控实体、验证码求解或远程代理。

@@ -4,6 +4,7 @@ import time
 
 import voluptuous as vol
 from homeassistant import config_entries
+from homeassistant.core import callback
 from homeassistant.helpers.selector import (
     BooleanSelector, NumberSelector, NumberSelectorConfig, NumberSelectorMode,
     SelectSelector, SelectSelectorConfig, SelectSelectorMode, SelectOptionDict,
@@ -16,6 +17,11 @@ from .chery_sdk import login_chery, CheryAuthError, UnsupportedVehicle
 
 class VehicleBridgeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry):
+        return VehicleBridgeOptionsFlow()
 
     def __init__(self):
         self._selection = {}
@@ -46,7 +52,7 @@ class VehicleBridgeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             vol.Required("brand", default=defaults.get("brand", "geely")):
                 SelectSelector(SelectSelectorConfig(options=list(BRANDS), translation_key="brand", mode=SelectSelectorMode.DROPDOWN)),
             vol.Required("mode", default=defaults.get("mode", "demo")):
-                SelectSelector(SelectSelectorConfig(options=["demo", "live", "chery_sdk"], translation_key="mode", mode=SelectSelectorMode.DROPDOWN)),
+                SelectSelector(SelectSelectorConfig(options=[SelectOptionDict(value="demo", label="离线演示（不访问车辆）"), SelectOptionDict(value="live", label="授权只读查询"), SelectOptionDict(value="chery_sdk", label="奇瑞汽车 App 账号登录")], mode=SelectSelectorMode.DROPDOWN)),
         })
         return self.async_show_form(step_id="user", data_schema=schema)
 
@@ -165,3 +171,23 @@ class VehicleBridgeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         await self.async_set_unique_id(identity)
         self._abort_if_unique_id_configured()
         return self.async_create_entry(title=title, data=data)
+
+
+class VehicleBridgeOptionsFlow(config_entries.OptionsFlowWithReload):
+    """Adjust existing vehicle without requesting credentials again."""
+    async def async_step_init(self, user_input=None):
+        entry = self.config_entry
+        if entry.data["mode"] == "demo":
+            return self.async_abort(reason="demo_options_unavailable")
+        if user_input is not None:
+            return self.async_create_entry(title="", data=user_input)
+        fields = {
+            vol.Required("interval", default=entry.options.get("interval", entry.data.get("interval", DEFAULT_INTERVAL))):
+                NumberSelector(NumberSelectorConfig(min=30, max=1440, step=1, mode=NumberSelectorMode.BOX, unit_of_measurement="min")),
+        }
+        if entry.data["brand"] == "chery":
+            fields[vol.Optional("verified_wgs84", default=entry.options.get("verified_wgs84", entry.data.get("verified_wgs84", False)))] = BooleanSelector()
+        sample = getattr(getattr(entry, "runtime_data", None), "chery_coordinate_sample", None)
+        sample_text = f"{sample[0]:.6f}, {sample[1]:.6f}" if sample else "—"
+        return self.async_show_form(step_id="init", data_schema=vol.Schema(fields),
+                                    description_placeholders={"coordinate_sample": sample_text})

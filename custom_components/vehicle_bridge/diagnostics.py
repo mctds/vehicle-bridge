@@ -1,5 +1,12 @@
-"""Never expose the query, VIN, coordinates, or vehicle data in diagnostics."""
+"""Never expose the query, VIN, coordinates, or actual measurement values."""
 async def async_get_config_entry_diagnostics(hass, entry):
-    return {"version": "0.3.0b1", "brand": entry.data["brand"],
-            "mode": entry.data["mode"], "paused": bool(entry.data.get("paused")),
-            "interval": entry.data.get("interval", 30)}
+    result = {"version": "0.3.0b2", "brand": entry.data["brand"],
+              "mode": entry.data["mode"], "paused": bool(entry.data.get("paused")),
+              "interval": entry.options.get("interval", entry.data.get("interval", 30))}
+    if entry.data["mode"] == "chery_sdk":
+        coordinator = getattr(entry, "runtime_data", None)
+        # Only the unconfirmed 0/1 online enum for the owner to compare with
+        # the App; never include actual coordinates/measurements or credentials.
+        result["online_code_unverified"] = getattr(coordinator, "chery_online_code", None)
+        result["location_sample_available"] = bool(getattr(coordinator, "chery_coordinate_sample", None))
+    return result

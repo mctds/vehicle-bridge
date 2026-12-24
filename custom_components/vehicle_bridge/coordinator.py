@@ -7,7 +7,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import DEFAULT_INTERVAL, MIN_INTERVAL
-from .model import DEMO, decode, decode_chery_sdk
+from .model import DEMO, decode, decode_chery_sdk, number
 from .chery_sdk import query_chery_sdk
 from .transport import NetworkError, Rejected, TooMany, query
 
@@ -20,9 +20,11 @@ class VehicleCoordinator(DataUpdateCoordinator):
         self.demo = entry.data["mode"] == "demo"
         self.location = (
             not self.demo and self.brand == "chery"
-            and entry.data.get("verified_wgs84", False) is True
+            and entry.options.get("verified_wgs84", entry.data.get("verified_wgs84", False)) is True
         )
-        interval = max(MIN_INTERVAL, min(1440, int(entry.data.get("interval", DEFAULT_INTERVAL))))
+        self.chery_coordinate_sample = None
+        self.chery_online_code = None
+        interval = max(MIN_INTERVAL, min(1440, int(entry.options.get("interval", entry.data.get("interval", DEFAULT_INTERVAL)))))
         self.interval_seconds = interval * 60
         super().__init__(hass, _LOGGER, name="Vehicle Bridge", config_entry=entry,
                          update_interval=timedelta(minutes=interval))
@@ -55,7 +57,14 @@ class VehicleCoordinator(DataUpdateCoordinator):
                     self._save(session=response.session)
                 if response.error:
                     raise response.error
-                result = decode_chery_sdk(response.state, location=self.location)
+                result = decode_chery_sdk(response.state, location=self.location, protocol=data["protocol"])
+                # Private in-memory preview for location verification in HA's
+                # options dialog only; not persisted, logged or exported.
+                lat = number(response.state.get("lat"), -90, 90, 6)
+                lon = number(response.state.get("lon"), -180, 180, 6)
+                self.chery_coordinate_sample = (lat, lon) if lat not in (None, 0) and lon not in (None, 0) else None
+                online = response.state.get("online")
+                self.chery_online_code = str(online) if type(online) in (str, int) and str(online) in ("0", "1") else None
             else:
                 payload = await self.hass.async_add_executor_job(query, self.brand, data["request"])
                 if ("code" if self.brand == "geely" else "resultCode") not in payload:

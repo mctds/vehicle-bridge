@@ -1,6 +1,7 @@
 """Independent schema adapter; deliberately only accepts known, bounded read fields."""
 import json, math
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
+import re
 
 FIELDS = {
  'battery': ('动力电量','%','battery'), 'fuel': ('剩余油量',None,None),
@@ -71,17 +72,102 @@ DEMO={
  'chery':{'resultCode':0,'data':{'mileageSurplus':482,'odometer':28315,'oilSurplus':43,'leftFrontTyrekPa':234,'rightFrontTyrekPa':236,'leftRearTyrekPa':240,'rightRearTyrekPa':239,'doorLock':1,'frontLeftDoor':0,'frontRightDoor':0,'lat':30.123,'lon':104.123}}
 }
 
-def decode_chery_sdk(raw, location=False):
-    """Map Chery App current NTSP/DTSP fields; don't guess coordinate systems."""
-    if not isinstance(raw, dict):
+# SDK mode has its own user-facing schema matching the China Chery App.
+# Legacy demo/manual and Geely fields are intentionally unaffected.
+CHERY_APP_FIELDS = {
+    "fuel": ("剩余油量", "%", None),
+    "range": ("剩余续航", "km", "distance"),
+    "odometer": ("总里程", "km", "distance"),
+    "average_fuel": ("百公里耗油", "L/100km", None),
+    "source_time": ("车辆最后上报时间", None, "timestamp"),
+    "online": ("车辆在线状态", None, None),
+    "lock_status": ("车锁状态", None, None),
+    "doors_status": ("车门状态", None, None),
+    "windows_status": ("车窗状态", None, None),
+    "sunroof_status": ("天窗状态", None, None),
+    "trunk_status": ("尾门状态", None, None),
+    "hood_status": ("前车盖状态", None, None),
+    "engine_status": ("发动机状态", None, None),
+    "air_status": ("空调状态", None, None),
+}
+for wheel, label in (("fl", "左前"), ("fr", "右前"), ("rl", "左后"), ("rr", "右后")):
+    CHERY_APP_FIELDS[f"tire_{wheel}"] = (f"{label}胎压", "bar", "pressure")
+    CHERY_APP_FIELDS[f"temp_{wheel}"] = (f"{label}胎温", "°C", "temperature")
+
+def chery_stamp(value):
+    # China App presents local wall time; timezone-bearing and epoch timestamps
+    # retain their explicit timezone. Treat a bare China App wall time as CST.
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{10}|[0-9]{13}", value):
+        return stamp(int(value))
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?", value):
+        try:
+            value = datetime.fromisoformat(value).replace(tzinfo=timezone(timedelta(hours=8))).isoformat()
+        except ValueError:
+            return None
+    return stamp(value)
+
+def state_enum(raw, key, mapping):
+    value = raw.get(key)
+    # No bool-to-code conversion, no guessing unusual codes.
+    if isinstance(value, bool):
+        return None
+    return mapping.get(code(value))
+
+def group_state(raw, keys, closed, open_codes):
+    values = [state_enum(raw, key, {closed: "closed", **{k: "open" for k in open_codes}}) for key in keys]
+    if "open" in values:
+        return "已开"
+    if all(v == "closed" for v in values):
+        return "已关"
+    return None
+
+def decode_chery_sdk(raw, location=False, protocol="1"):
+    """Read only documented values; DTSP state mappings backed by App comparisons."""
+    if not isinstance(raw, dict) or protocol not in ("0", "1"):
         raise ValueError("invalid status")
-    result = decode("chery", {"resultCode": 0, "data": raw}, location=location,
-                    coordinate="wgs84" if location else "unknown")
-    fuel = number(raw.get("oilSurplus"), 0, 100)
-    if fuel is None:
-        result.pop("fuel", None)
-    else:
-        result["fuel"] = fuel
-    if set(result) <= {"source_time", "fetched_time"}:
+    from chery_vehicle_sdk import vehicle_health
+    result = {}
+    for key, field, high in (("fuel", "oilSurplus", 100), ("range", "mileageSurplus", 2000),
+                             ("odometer", "odometer", 3000000)):
+        result[key] = number(raw.get(field), 0, high)
+    result["source_time"] = chery_stamp(raw.get("time"))
+    for key, field, labels in (
+        ("lock_status", "doorLock", {0: "已锁车", 1: "已解锁"}),
+        ("engine_status", "engineState", {0: "熄火", 1: "运行"}),
+        ("air_status", "airState", {0: "开启", 1: "关闭"}),
+    ):
+        result[key] = state_enum(raw, field, labels)
+    if protocol == "1":
+        # DTSP observations: 0=closed and 1=open for doors/trunk/hood;
+        # window 2=closed, 1=vent, 3=fully open; roof 1=closed.
+        # Never infer unknown/sentinel codes from command parameters.
+        result["doors_status"] = group_state(raw, ("frontLeftDoor", "frontRightDoor", "backLeftDoor", "backRightDoor"), 0, (1,))
+        result["windows_status"] = group_state(raw, ("frontLeftWindowState", "frontRightWindowState", "backLeftWindowState", "backRightWindowState"), 2, (1, 3))
+        result["sunroof_status"] = state_enum(raw, "sunroofState", {1: "已关", 2: "已开", 9: "翘起", 12: "翘起"})
+        result["trunk_status"] = state_enum(raw, "trunkDoor", {0: "已关", 1: "已开"})
+        result["hood_status"] = state_enum(raw, "hood", {0: "已关", 1: "已开"})
+        # DTSP averageFuel is reported in the App as L/100km on the tested
+        # model; validate the actual reading against the App after installation.
+        result["average_fuel"] = number(raw.get("averageFuel"), 0, 100)
+        online = raw.get("online")
+        # Only explicit online values; no inference from last report age.
+        if type(online) is bool:
+            result["online"] = "在线" if online else "离线"
+        elif isinstance(online, str) and online.lower() in ("online", "offline"):
+            result["online"] = "在线" if online.lower() == "online" else "离线"
+    health = vehicle_health(raw, "dtsp" if protocol == "1" else "ntsp")
+    wheels = {"front_left": "fl", "front_right": "fr", "rear_left": "rl", "rear_right": "rr"}
+    for tyre in health["tyres"]:
+        wheel = wheels[tyre["position"]]
+        pressure = tyre["pressure_kpa"]
+        result[f"tire_{wheel}"] = round(pressure / 100, 3) if pressure is not None else None
+        result[f"temp_{wheel}"] = tyre["temperature_c"]
+    result = {k: v for k, v in result.items() if v is not None}
+    # The SDK does not establish the coordinate system; never auto-enable map.
+    lat, lon = number(raw.get("lat"), -90, 90, 6), number(raw.get("lon"), -180, 180, 6)
+    if location and lat not in (None, 0) and lon not in (None, 0):
+        result["position"] = {"latitude": lat, "longitude": lon}
+    if not result or set(result) <= {"source_time"}:
         raise ValueError("no validated vehicle status")
+    result["fetched_time"] = now()
     return result
