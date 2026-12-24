@@ -1,6 +1,6 @@
 """Never expose the query, VIN, coordinates, or actual measurement values."""
 async def async_get_config_entry_diagnostics(hass, entry):
-    result = {"version": "0.4.0b3", "brand": entry.data["brand"],
+    result = {"version": "0.4.0b4", "brand": entry.data["brand"],
               "mode": entry.data["mode"], "paused": bool(entry.data.get("paused")),
               "interval": entry.options.get("interval", entry.data.get("interval", 30))}
     if entry.data["mode"] == "geely_sdk":

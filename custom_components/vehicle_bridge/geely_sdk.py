@@ -14,6 +14,7 @@ import ast
 import base64
 import hashlib
 import hmac
+import http.cookiejar
 import json
 import re
 import ssl
@@ -45,9 +46,50 @@ class GeelyError(Rejected):
         self.code = str(code) if code is not None and re.fullmatch(r"[A-Za-z0-9_]{1,12}", str(code)) else "unknown"
         super().__init__("吉利银河认证或车况读取未确认")
 
-def _opener():
-    return urllib.request.build_opener(urllib.request.ProxyHandler({}),
-        urllib.request.HTTPSHandler(context=ssl.create_default_context()), NoRedirect())
+class _AuthCookiePolicy(http.cookiejar.DefaultCookiePolicy):
+    """Keep ephemeral authentication cookies on the exact user API origin."""
+    @staticmethod
+    def _is_user_origin(request):
+        return urllib.parse.urlsplit(request.full_url).scheme == "https" and (
+            urllib.parse.urlsplit(request.full_url).netloc == "galaxy-user-api.geely.com"
+        )
+
+    def set_ok(self, cookie, request):
+        return self._is_user_origin(request) and super().set_ok(cookie, request)
+
+    def return_ok(self, cookie, request):
+        return self._is_user_origin(request) and super().return_ok(cookie, request)
+
+
+def _opener(auth_cookies=False):
+    handlers=[urllib.request.ProxyHandler({}),
+        urllib.request.HTTPSHandler(context=ssl.create_default_context()), NoRedirect()]
+    if auth_cookies:
+        handlers.append(urllib.request.HTTPCookieProcessor(
+            http.cookiejar.CookieJar(policy=_AuthCookiePolicy())))
+    return urllib.request.build_opener(*handlers)
+
+
+def _response_error(response):
+    # Do not propagate server free text (it may contain private details).
+    if not isinstance(response,dict): return "unknown"
+    code=str(response.get("code","unknown"))
+    if code.lower()=="fail":
+        msg=" ".join(v[:512].lower() for k in ("msg","message") if isinstance(v:=response.get(k),str))
+        categories=(
+            ("sms_expired", ("验证码过期","验证码已过期","验证码已失效","verification code expired","sms code expired")),
+            ("sms_invalid", ("验证码错误","验证码不正确","验证码无效","invalid verification code","incorrect verification code")),
+            ("rate_limited", ("频繁","次数过多","too many","frequent")),
+            ("risk_denied", ("风控","风险","安全校验","risk control")),
+            ("session_bad", ("会话失效","会话过期","session expired","invalid session")),
+            ("app_version", ("版本过低","升级app","upgrade app","app version")),
+        )
+        for label, markers in categories:
+            if any(marker in msg for marker in markers): return label
+        return "fail"
+    if re.fullmatch(r"(?:[A-Za-z][0-9]{3,8}|[0-9]{1,6}|unknown)",code):
+        return code
+    return "unknown"
 
 def _read(request, opener, limit=1024*1024):
     try:
@@ -134,7 +176,7 @@ class GeelyClient:
         if not isinstance(device,str) or not re.fullmatch(r"[a-f0-9]{32}",device): raise Rejected("设备标识不合规")
         self.device=device
         self.session=dict(session or {})
-        self.opener=opener or _opener()
+        self.opener=opener or _opener(auth_cookies=True)
         self.counts={}
         self.bound_vin=None
 
@@ -183,7 +225,7 @@ class GeelyClient:
         if route==LOGIN and (body!={} or not isinstance(params,dict) or set(params)!={"mobile","verificationCode","certifyId","deviceType","appVersion","deviceId","deviceModel"}): raise Rejected("非批准登录请求")
         self.counts[route]=1
         scope,method=allowed[route]
-        path=route+("?" + urllib.parse.urlencode(sorted(params.items())) if params else "")
+        path=route+("?" + urllib.parse.urlencode(params) if params else "")
         raw=json.dumps(body or {},separators=(",",":"),ensure_ascii=True).encode() if method=="POST" else b""
         request=urllib.request.Request((USER if scope=="user" else VC)+path,
             data=raw if method=="POST" else None,headers=self._headers(scope,method,path,raw),method=method)
@@ -194,7 +236,7 @@ class GeelyClient:
         except (ValueError,UnicodeError):
             raise GeelyError(route.rsplit("/",1)[-1],"bad_response") from None
         if not isinstance(response,dict) or str(response.get("code")).lower() not in ("0","success"):
-            raise GeelyError(route.rsplit("/",1)[-1],response.get("code") if isinstance(response,dict) else None)
+            raise GeelyError(route.rsplit("/",1)[-1],_response_error(response))
         return response.get("data")
 
     def captcha_config(self):

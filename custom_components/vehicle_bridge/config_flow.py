@@ -236,7 +236,8 @@ class VehicleBridgeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     try:
                         self._geely_params=await self.hass.async_add_executor_job(load_parameters)
                         def get_captcha_config():
-                            return GeelyClient(self._geely_params,self._geely_device).captcha_config()
+                            self._geely_client=GeelyClient(self._geely_params,self._geely_device)
+                            return self._geely_client.captcha_config()
                         self._geely_captcha_id=await self.hass.async_add_executor_job(get_captcha_config)
                         self._geely_challenge=new_challenge(self.hass,self._geely_captcha_id,self.flow_id)
                         try:
@@ -276,7 +277,7 @@ class VehicleBridgeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="geely_captcha_expired")
         try:
             def validate_and_send():
-                return GeelyClient(self._geely_params,self._geely_device).send_sms(self._geely_phone,self._geely_captcha_id,proof)
+                return self._geely_client.send_sms(self._geely_phone,self._geely_captcha_id,proof)
             self._geely_certify=await self.hass.async_add_executor_job(validate_and_send)
             self._geely_sms_deadline=time.monotonic()+300
         except GeelyError as e:
@@ -300,7 +301,7 @@ class VehicleBridgeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 self._geely_sms_deadline=0
                 try:
                     def login_and_list():
-                        client=GeelyClient(self._geely_params,self._geely_device)
+                        client=self._geely_client
                         client.login(self._geely_phone,code,self._geely_certify)
                         # The reference Android integration refreshes the
                         # center token immediately after SMS before querying VC.
@@ -322,6 +323,7 @@ class VehicleBridgeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     code=None
                     self._geely_certify=None
                     self._geely_phone=None
+                    self._geely_client=None
                 return await self.async_step_geely_vehicle()
         return self.async_show_form(step_id="geely_sms",data_schema=vol.Schema({
             vol.Required("sms_code"):TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
