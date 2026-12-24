@@ -40,10 +40,10 @@
       },
       "geely_account": {
         "title": "Geely Galaxy App SMS login",
-        "description": "Use your own Galaxy App account phone. Complete the official slider manually in HA, then enter the SMS code. Other App sessions may be affected. First setup reads two public client signing parameters from a hash-pinned GitHub source as inert literals, without executing source or sending account data.",
+        "description": "Experimental SMS authorization: read inert parameters from the two reviewed pinned GitHub projects, without executing code. Complete the official human challenge and SMS yourself. Short-lived access trial; renewal is unverified.",
         "data": {
           "phone": "Registered phone",
-          "approve_source": "Allow read of pinned public client parameters"
+          "approve_source": "Allow pinned geely-galaxy and EVSE Hub client parameters"
         }
       },
       "geely_captcha": {

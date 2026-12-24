@@ -8,7 +8,7 @@ as inert literals upon explicit setup. Actual authentication still requires
 the official human challenge and the owner's SMS code.
 """
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
 import ast
 import base64
@@ -27,6 +27,9 @@ from .transport import loads, NetworkError, NoRedirect, Rejected, TooMany
 
 SOURCE = "https://raw.githubusercontent.com/lyj5812/geely-galaxy/6e4af415c32c07c5e4f5c22b8fdcd37c7b0e44e9/custom_components/geely_galaxy/api.py"
 SOURCE_SHA256 = "71b82471cd37d3e97406f4cf568a9b6abe51fab2f261b15135fd13481c71cc1c"
+EVSE_ROOT = "https://raw.githubusercontent.com/jiusanzhou/evse-hub-ha/4f50760cc2f73afb0c6c6be95062e2826296c200/custom_components/evse_hub/"
+EVSE_AUTH_SHA256 = "cef75fb270829170abe9b4a5e8939c86b8580266c868ed5e8ed5dcc388db5559"
+EVSE_PROFILE = "evse_center"
 USER = "https://galaxy-user-api.geely.com"
 VC = "https://galaxy-vc.geely.com"
 CONFIG = "/api/v1/security/config"
@@ -130,17 +133,38 @@ def parameters_from_source(raw):
     return validate_parameters({scope:{"key":keys[scope],"parameter":secrets[keys[scope]]} for scope in ("user","vc")})
 
 def validate_parameters(params):
-    if not isinstance(params,dict) or set(params)!={"user","vc"}:
+    if not isinstance(params,dict) or set(params) not in ({"user","vc"},{"user","vc","profile"}) or ("profile" in params and params["profile"]!=EVSE_PROFILE):
         raise Rejected("协议参数不合规")
-    for group in params.values():
+    for group in (params["user"],params["vc"]):
         if not isinstance(group,dict) or set(group)!={"key","parameter"} or not re.fullmatch(r"[0-9]{9}",group["key"]) or not re.fullmatch(r"[\x21-\x7e]{16,128}",group["parameter"]):
             raise Rejected("协议参数不合规")
     return params
 
+def _literal(raw,expected_hash,name):
+    if hashlib.sha256(raw).hexdigest()!=expected_hash:
+        raise Rejected("固定协议来源校验失败")
+    for node in ast.parse(raw.decode("utf-8")).body:
+        targets=node.targets if isinstance(node,ast.Assign) else [node.target] if isinstance(node,ast.AnnAssign) else []
+        if any(isinstance(t,ast.Name) and t.id==name for t in targets):
+            if isinstance(node.value,ast.Constant) and isinstance(node.value.value,str):
+                return node.value.value
+    raise Rejected("固定协议参数缺失")
+
+def evse_parameters(original,auth_source):
+    # Reference source is never imported or executed. Only the single
+    # user-API client identifier and literal parameter are extracted.
+    return validate_parameters({"user":{
+        "key":_literal(auth_source,EVSE_AUTH_SHA256,"GALAXY_KEY"),
+        "parameter":_literal(auth_source,EVSE_AUTH_SHA256,"_DEFAULT_GEELY_GALAXY_SECRET")},
+        "vc":original["vc"],"profile":EVSE_PROFILE})
+
 def load_parameters(opener=None):
-    # No personal identifiers, cookies, tokens, or credentials in this GET.
-    request=urllib.request.Request(SOURCE,headers={"Accept":"text/plain"},method="GET")
-    return parameters_from_source(_read(request,opener or _opener(),limit=512*1024))
+    # Two fixed source-file GETs, no user data, auth cookies, or execution.
+    op=opener or _opener()
+    def get(url):
+        return _read(urllib.request.Request(url,headers={"Accept":"text/plain"},method="GET"),op,limit=512*1024)
+    return evse_parameters(parameters_from_source(get(SOURCE)),
+        get(EVSE_ROOT+"provider/geely/sms_auth.py"))
 
 def _safe(value):
     return isinstance(value,str) and bool(SAFE.fullmatch(value))
@@ -179,8 +203,11 @@ class GeelyClient:
         self.opener=opener or _opener(auth_cookies=True)
         self.counts={}
         self.bound_vin=None
+        self._sms_authorization=None
 
     def _headers(self,scope,method,path,body):
+        if scope=="user" and self.params.get("profile")==EVSE_PROFILE:
+            return self._center_headers(method,path,body)
         now=datetime.now(timezone.utc).replace(microsecond=0)
         date=format_datetime(now,usegmt=True)
         timestamp=str(int(now.timestamp())*1000)
@@ -212,21 +239,55 @@ class GeelyClient:
             headers["token"]=self.session["token"]
         return headers
 
+    def _center_headers(self,method,path,body):
+        # The alternative reference covers only center authentication.
+        # No recharge OAuth, exchange, charging or control API is included.
+        now=datetime.now(timezone(timedelta(hours=8)))
+        date=now.strftime("%a, %d %b %Y %H:%M:%S GMT+8")
+        digest=base64.b64encode(hashlib.md5(body).digest()).decode()
+        accept="application/json"
+        content_type="application/json; charset=UTF-8"
+        fields=[
+            ("X-Ca-Key",self.params["user"]["key"]),
+            ("X-Ca-Nonce",str(uuid.uuid4()).upper()),
+            ("X-Ca-Signature-Method","HmacSHA256"),
+            ("X-Ca-Timestamp",str(int(now.timestamp()*1000))),
+            ("X-Ca-Version","1"),
+            ("gl_user_id",""),
+        ]
+        parts=[method,accept,digest,content_type,date]+[f"{k}:{v}" for k,v in fields]+[path]
+        sig=base64.b64encode(hmac.new(self.params["user"]["parameter"].encode(),"\n".join(parts).encode(),hashlib.sha256).digest()).decode()
+        return {"Host":"galaxy-user-api.geely.com","User-Agent":"CA_iOS_SDK_2.0","Accept":accept,
+            "Content-Type":content_type,"Date":date,"Content-MD5":digest,
+            "X-Ca-Signature":sig,"X-Ca-Signature-Headers":",".join(k for k,_ in fields),
+            "appId":"galaxy-app","appVersion":"1.53.0","gl_app_version":"1.53.0","gl_app_build":"15300087",
+            "platform":"IOS","deviceType":"IOS","gl_dev_platform":"iOS","gl_dev_brand":"Apple",
+            "gl_dev_model":"iPhone 14 Pro","gl_os_version":"26.5","tenantId":"569001701001",
+            "Accept-Language":"zh-CN,zh-Hans;q=0.9",**dict(fields)}
+
     def _request(self,route,body=None,params=None):
         allowed={CONFIG:("user","GET"),VALIDATE:("user","POST"),SMS:("user","POST"),LOGIN:("user","POST"),
                  REFRESH:("user","GET"),LIST:("vc","POST"),STATUS:("vc","POST")}
+        alternate=self.params.get("profile")==EVSE_PROFILE
+        if alternate and route==REFRESH:
+            raise GeelyError("refresh_unverified")
         if route not in allowed or self.counts.get(route,0)>=1: raise Rejected("非批准或重复请求")
         if route==CONFIG and (body is not None or params!={"type":"GEE_TEST_V4"}): raise Rejected("非批准配置请求")
         if route==REFRESH and (body is not None or params!={"refreshToken":self.session.get("refresh_token")}): raise Rejected("非批准刷新请求")
         if route==LIST and (body!={} or params is not None): raise Rejected("非批准车辆列表请求")
         if route==STATUS and (params is not None or not self.bound_vin or body!={"clientType":2,"statusType":"local","dataTypeList":["all"],"vin":self.bound_vin}): raise Rejected("仅准许绑定车辆缓存状态")
-        if route==VALIDATE and (params is not None or not isinstance(body,dict) or set(body)!={"lotNumber","captchaOutput","passToken","genTime","captchaId"}): raise Rejected("非批准验证请求")
+        if route==VALIDATE and (params is not None or not isinstance(body,dict) or set(body)!=({"lotNumber","captchaOutput","passToken","genTime","captchaId","clientType"} if alternate else {"lotNumber","captchaOutput","passToken","genTime","captchaId"})): raise Rejected("非批准验证请求")
         if route==SMS and (params is not None or not isinstance(body,dict) or set(body)!={"mobile","certifyId"}): raise Rejected("非批准短信请求")
-        if route==LOGIN and (body!={} or not isinstance(params,dict) or set(params)!={"mobile","verificationCode","certifyId","deviceType","appVersion","deviceId","deviceModel"}): raise Rejected("非批准登录请求")
+        if route==LOGIN:
+            if alternate:
+                if body is not None or not isinstance(params,dict) or set(params)!={"mobile","verificationCode"} or not self._sms_authorization or params["mobile"]!=self._sms_authorization[0]:
+                    raise Rejected("仅允许经本次官方人工验证后发送的短信登录")
+            elif body!={} or not isinstance(params,dict) or set(params)!={"mobile","verificationCode","certifyId","deviceType","appVersion","deviceId","deviceModel"}:
+                raise Rejected("非批准登录请求")
         self.counts[route]=1
         scope,method=allowed[route]
         path=route+("?" + urllib.parse.urlencode(params) if params else "")
-        raw=json.dumps(body or {},separators=(",",":"),ensure_ascii=True).encode() if method=="POST" else b""
+        raw=(b"" if alternate and route==LOGIN else json.dumps(body or {},separators=(",",":"),ensure_ascii=True).encode()) if method=="POST" else b""
         request=urllib.request.Request((USER if scope=="user" else VC)+path,
             data=raw if method=="POST" else None,headers=self._headers(scope,method,path,raw),method=method)
         try:
@@ -249,24 +310,44 @@ class GeelyClient:
         if not re.fullmatch(r"1[0-9]{10}",phone) or not re.fullmatch(r"[a-f0-9]{32}",captcha_id): raise GeelyError("input")
         validate_proof(proof)
         result=self._request(VALIDATE,{"lotNumber":proof["lot_number"],"captchaOutput":proof["captcha_output"],
-                   "passToken":proof["pass_token"],"genTime":proof["gen_time"],"captchaId":captcha_id})
+                   "passToken":proof["pass_token"],"genTime":proof["gen_time"],"captchaId":captcha_id,
+                   **({"clientType":"ios"} if self.params.get("profile")==EVSE_PROFILE else {})})
         # Only server-verified human proof may lead to SMS. No automatic
         # fallback to a lot number or guessing a missing certification ID.
         if not isinstance(result,dict) or result.get("pass") is not True or not _safe(result.get("certifyId")):
             raise GeelyError("captcha_rejected")
         certify=result["certifyId"]
         self._request(SMS,{"mobile":phone,"certifyId":certify})
+        self._sms_authorization=(phone,certify)
         return certify
 
     def login(self,phone,code,certify):
         if not re.fullmatch(r"1[0-9]{10}",phone) or not re.fullmatch(r"[0-9]{6}",code) or not _safe(certify):
             raise GeelyError("input")
+        if self.params.get("profile")==EVSE_PROFILE:
+            if self._sms_authorization!=(phone,certify):
+                raise GeelyError("proof_required")
+            try:
+                data=self._request(LOGIN,None,{"mobile":phone,"verificationCode":code})
+            finally:
+                self._sms_authorization=None
+            dto=data.get("centerTokenDto") if isinstance(data,dict) else None
+            if not isinstance(dto,dict): raise GeelyError("token_response_shape")
+            token=dto.get("token")
+            if not _safe(token): raise GeelyError("access_token_missing")
+            # The EVSE reference proves only the short-lived center token,
+            # not the VC refresh protocol. Keep the verified access token,
+            # do not persist or exchange any unrelated refresh credential.
+            expiry=_epoch(dto.get("expireAt"))
+            self.session={"token":token,"expires_at":min(expiry or time.time()+1500,time.time()+1500)}
+            return self.session
         data=self._request(LOGIN,{},{"mobile":phone,"verificationCode":code,"certifyId":certify,
                     "deviceType":"android","appVersion":"1.46.0","deviceId":hashlib.md5(self.device.encode()).hexdigest(),"deviceModel":"HomeAssistant"})
         self.session=_token_session(data.get("centerTokenDto") if isinstance(data,dict) else None)
         return self.session
 
     def refresh(self):
+        if self.params.get("profile")==EVSE_PROFILE: raise GeelyError("refresh_unverified")
         if not _safe(self.session.get("refresh_token")): raise GeelyError("refresh")
         if self.session.get("refresh_expires_at",0) and self.session["refresh_expires_at"]<=time.time(): raise GeelyError("refresh_expired")
         data=self._request(REFRESH,params={"refreshToken":self.session["refresh_token"]})

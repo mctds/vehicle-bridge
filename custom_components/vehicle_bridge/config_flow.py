@@ -17,7 +17,7 @@ from homeassistant.helpers.selector import (
 from .const import BRANDS, DEFAULT_INTERVAL, DOMAIN, DEBUG_DURATION
 from .transport import loads, validate, Rejected, TooMany, NetworkError
 from .chery_sdk import login_chery, CheryAuthError, UnsupportedVehicle
-from .geely_sdk import GeelyClient, GeelyError, load_parameters
+from .geely_sdk import GeelyClient, GeelyError, load_parameters, EVSE_PROFILE
 from .geely_captcha import new_challenge, consume, challenge_exists, ROOT
 
 _LOGGER=logging.getLogger(__name__)
@@ -306,7 +306,8 @@ class VehicleBridgeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         # The reference Android integration refreshes the
                         # center token immediately after SMS before querying VC.
                         # One ordinary refresh, no repeated login or retries.
-                        client.refresh()
+                        if self._geely_params.get("profile")!=EVSE_PROFILE:
+                            client.refresh()
                         cars=client.vehicles()
                         return client.session,cars
                     self._geely_session,self._geely_cars=await self.hass.async_add_executor_job(login_and_list)
