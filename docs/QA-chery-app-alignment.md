@@ -23,3 +23,8 @@
 ## 0.3.0b3 follow-up
 
 Online numeric semantics require owner confirmation from current App status. Configuration shows only the current 0/1 code. Owner-selected mapping accepts known values and leaves unknown unavailable; default unverified. Coordinate selection is explicit; the same DTSP endpoint is used by a community project with GCJ-02, but the actual model must be compared with known location. BSD-licensed eviltransform (pinned commit in coordinate.py) converts GCJ-02 locally. No additional OEM requests or external coordinate service. Synthetic round-trip and unknown code regression tests added.
+
+
+## 0.3.0b4 follow-up
+
+Synthetic HA integration tests now cover native first setup including online mapping, coordinate conversion and temporary debug, expiry and normal cadence, no reload request during cooldown, preservation of last snapshot on network errors/429, successful partial updates, and instant configuration changes without a second cloud query. Only parsed measurements and opt-in converted location are stored locally, not raw data. The user sees cache status and original report time; a successful incomplete payload replaces the old snapshot rather than mixing fields from different timestamps. No real vehicle calls were made during this automated test.
