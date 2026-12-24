@@ -136,7 +136,7 @@ async def test_native_chery_flow(hass):
         await hass.async_block_till_done()
         entry=result["result"]
         assert PASSWORD not in json.dumps(dict(entry.data))
-        assert len(hass.states.async_all("sensor"))==5
+        assert len(hass.states.async_all("sensor"))==6
         assert any(s.state=="43.0" and s.attributes.get("unit_of_measurement")=="%" for s in hass.states.async_all("sensor"))
         assert not hass.states.async_all("device_tracker")
         await entry.runtime_data.async_refresh()
@@ -256,4 +256,113 @@ async def test_native_gcj_tracker_and_numeric_online(hass):
         assert abs(tracker[0].attributes["latitude"]-31.2)<0.000002
         assert abs(tracker[0].attributes["longitude"]-121.5)<0.000002
         assert any(s.state=="在线" for s in hass.states.async_all("sensor"))
+        assert query.call_count==1
+
+@pytest.mark.asyncio
+async def test_cached_snapshot_on_reload_failure_and_partial_success(hass):
+    from pytest_homeassistant.common import MockConfigEntry
+    from custom_components.vehicle_bridge.transport import NetworkError
+    from datetime import datetime, timezone
+    entry=MockConfigEntry(domain=DOMAIN,unique_id="chery_chery_sdk",title="Chery",
+        data={"brand":"chery","mode":"chery_sdk","vin":VIN,"protocol":"1","session":SESSION,"interval":30})
+    entry.add_to_hass(hass)
+    with patch("custom_components.vehicle_bridge.coordinator.query_chery_sdk",
+               return_value=PollResult(state=RAW,session=SESSION)) as query:
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        assert entry.data["last_snapshot"]["values"]["fuel"]==43.0
+        assert "position" not in entry.data["last_snapshot"]["values"]
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        coordinator=entry.runtime_data
+        assert query.call_count==1
+        assert coordinator.data["fuel"]==43.0
+        assert coordinator.snapshot_cached
+        assert 0 < coordinator.update_interval.total_seconds() <= 1800
+        # Simulate prior interval elapsed without making actual network calls.
+        hass.config_entries.async_update_entry(entry,data={**entry.data,"last_attempt":0})
+        query.return_value=PollResult(session=SESSION,error=NetworkError("test"))
+        await coordinator.async_refresh()
+        assert coordinator.data["fuel"]==43.0
+        assert "网络" in coordinator.status and coordinator.snapshot_cached
+        assert any(s.state=="43.0" for s in hass.states.async_all("sensor"))
+        # Successful partial data must invalidate just the missing measurement.
+        hass.config_entries.async_update_entry(entry,data={**entry.data,"last_attempt":0})
+        query.return_value=PollResult(state={"vin":VIN,"oilSurplus":"44","odometer":"12345"},session=SESSION)
+        await coordinator.async_refresh()
+        assert coordinator.data["fuel"]==44.0 and "range" not in coordinator.data
+        assert not coordinator.snapshot_cached
+        assert any(s.state=="unavailable" and "剩余续航" in s.name for s in hass.states.async_all("sensor"))
+        # An explicit limit leaves cached state but makes no extra request.
+        hass.config_entries.async_update_entry(entry,data={**entry.data,"last_attempt":0})
+        query.return_value=PollResult(session=SESSION,error=TooMany("test"))
+        await coordinator.async_refresh()
+        calls=query.call_count
+        await coordinator.async_refresh()
+        assert query.call_count==calls
+        assert coordinator.data["fuel"]==44.0 and coordinator.snapshot_cached
+
+@pytest.mark.asyncio
+async def test_first_setup_location_online_debug_and_expiry(hass):
+    import time
+    flow=await hass.config_entries.flow.async_init(DOMAIN,context={"source":SOURCE_USER})
+    form=await hass.config_entries.flow.async_configure(flow["flow_id"],{"brand":"chery","mode":"chery_sdk"})
+    with patch("custom_components.vehicle_bridge.config_flow.login_chery",return_value=AccountResult(SESSION,[{"vin":VIN,"platform":"1"}])):
+        form=await hass.config_entries.flow.async_configure(flow["flow_id"],{"phone":PHONE,"password":PASSWORD})
+    assert form["step_id"]=="chery_vehicle"
+    with patch("custom_components.vehicle_bridge.coordinator.query_chery_sdk",return_value=PollResult(state={**RAW,"online":"1"},session=SESSION)) as query:
+        result=await hass.config_entries.flow.async_configure(flow["flow_id"],
+            {"vehicle":"0","interval":30,"coordinate_mode":"gcj02","online_encoding":"0_online","debug_enabled":True})
+        await hass.async_block_till_done()
+        entry=result["result"]
+        coordinator=entry.runtime_data
+        assert entry.data["coordinate_mode"]=="gcj02"
+        assert entry.data["online_encoding"]=="0_online"
+        assert time.time()<entry.data["debug_until"]<=time.time()+1800
+        assert coordinator.interval_seconds==600
+        assert coordinator._effective_interval(entry.data["debug_until"]+1)==1800
+        assert coordinator.data["online"]=="离线" and "position" in coordinator.data
+        assert query.call_count==1
+        await coordinator.async_refresh()
+        assert query.call_count==1
+        # At 11 minutes from preceding query, temporary test cadence permits one read.
+        hass.config_entries.async_update_entry(entry,data={**entry.data,"last_attempt":time.time()-660})
+        await coordinator.async_refresh()
+        assert query.call_count==2
+        # Debug expiry restores 30-min restriction; do not issue an early read.
+        hass.config_entries.async_update_entry(entry,data={**entry.data,"last_attempt":time.time()-660,"debug_until":time.time()-1})
+        await coordinator.async_refresh()
+        assert query.call_count==2 and coordinator.interval_seconds==1800
+
+@pytest.mark.asyncio
+async def test_change_map_and_status_without_second_request(hass):
+    from pytest_homeassistant.common import MockConfigEntry
+    from custom_components.vehicle_bridge.coordinate import wgs2gcj
+    lat,lon=wgs2gcj(31.2,121.5)
+    entry=MockConfigEntry(domain=DOMAIN,unique_id="chery_chery_sdk",title="Chery",
+        data={"brand":"chery","mode":"chery_sdk","vin":VIN,"protocol":"1","session":SESSION,"interval":30})
+    entry.add_to_hass(hass)
+    with patch("custom_components.vehicle_bridge.coordinator.query_chery_sdk",
+               return_value=PollResult(state={**RAW,"lat":lat,"lon":lon,"online":"1"},session=SESSION)) as query:
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        assert not hass.states.async_all("device_tracker")
+        flow=await hass.config_entries.options.async_init(entry.entry_id)
+        result=await hass.config_entries.options.async_configure(flow["flow_id"],
+            {"interval":30,"coordinate_mode":"gcj02","online_encoding":"0_online","debug_enabled":False})
+        assert result["type"]==FlowResultType.CREATE_ENTRY
+        await hass.async_block_till_done()
+        assert query.call_count==1
+        tracker=hass.states.async_all("device_tracker")[0]
+        assert abs(tracker.attributes["latitude"]-31.2)<0.000002
+        assert abs(tracker.attributes["longitude"]-121.5)<0.000002
+        assert any(s.state=="离线" for s in hass.states.async_all("sensor"))
+        assert entry.runtime_data.snapshot_cached
+        assert entry.runtime_data.data["fuel"]==43.0
+        flow=await hass.config_entries.options.async_init(entry.entry_id)
+        await hass.config_entries.options.async_configure(flow["flow_id"],
+            {"interval":30,"coordinate_mode":"off","online_encoding":"0_online","debug_enabled":False})
+        await hass.async_block_till_done()
+        assert "position" not in entry.data["last_snapshot"]["values"]
         assert query.call_count==1
