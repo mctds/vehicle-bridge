@@ -6,3 +6,10 @@
 - HA Core 2026.12.0 / Python 3.14，原版 8 条测试继续通过；使用真实固定版本 SDK + 假 OEM 响应，新增 8 条：实际密码登录封装、NTSP、DTSP、Token 轮换后限流、任意域/控制/错 VIN/验证码等未批准路径拒绝、禁止重定向和重复状态请求、响应 VIN 错误拒绝、HA 原生配置/实体。总计 16 passed。
 - 禁止保存密码、验证码和厂商返回的额外个人信息；只有必要会话字段，HA admin/备份可见，非厂商颁发的只读 Token。位置默认关闭，坐标未确认不启用。
 - 结果：集成测试通过、尚无真实账户、当前车企是否要求额外验证、具体车辆协议、权限、寿命、实车兼容性及用户 HA 网络安装均待验证。没有真实车辆调用。
+
+
+## 0.4.0b8 optional account check-in
+
+Public protocol observation: [fmz200/wool_scripts check-in script](https://github.com/fmz200/wool_scripts/blob/main/Scripts/chery/cheryAppSignin.js), December 2026 update. The official consumer origin and SDK encryption parameter match the already pinned SDK. Independently implemented a fixed daily check-in request using the already authorized App access token only; no upstream script execution, token extraction or credential export. No new dependencies, no generic event API, no additional rewards tasks, no vehicle-control routes. Existing read-only transport allowlist is unchanged. TLS validation, no proxy or redirects, bounded response, numeric error only, no network retry. The feature is experimental: actual server acceptance and points must be checked in the official App by the owner.
+
+Offline QA: synthetic SDK credentials and mock opener; verify encrypted payload only requests fixed daily event, exact official path, refusal/429/redirect without retry, invalid/expired token no request, native HA buttons and switch, default off, explicit manual test before enabling, China-day dedup, failed auto disables, no poll/network side effects. Actual check-in is not attempted by tests.
