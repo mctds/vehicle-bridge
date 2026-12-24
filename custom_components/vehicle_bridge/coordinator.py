@@ -18,10 +18,9 @@ class VehicleCoordinator(DataUpdateCoordinator):
         self.entry = entry
         self.brand = entry.data["brand"]
         self.demo = entry.data["mode"] == "demo"
-        self.location = (
-            not self.demo and self.brand == "chery"
-            and entry.options.get("verified_wgs84", entry.data.get("verified_wgs84", False)) is True
-        )
+        legacy_location = "wgs84" if entry.options.get("verified_wgs84", entry.data.get("verified_wgs84", False)) is True else "off"
+        self.coordinate_mode = entry.options.get("coordinate_mode", legacy_location) if entry.data["mode"] == "chery_sdk" else legacy_location
+        self.location = not self.demo and self.brand == "chery" and self.coordinate_mode in ("gcj02", "wgs84")
         self.chery_coordinate_sample = None
         self.chery_online_code = None
         interval = max(MIN_INTERVAL, min(1440, int(entry.options.get("interval", entry.data.get("interval", DEFAULT_INTERVAL)))))
@@ -57,7 +56,7 @@ class VehicleCoordinator(DataUpdateCoordinator):
                     self._save(session=response.session)
                 if response.error:
                     raise response.error
-                result = decode_chery_sdk(response.state, location=self.location, protocol=data["protocol"])
+                result = decode_chery_sdk(response.state, location=self.location, protocol=data["protocol"], coordinate=self.coordinate_mode, online_encoding=self.entry.options.get("online_encoding", "unverified"))
                 # Private in-memory preview for location verification in HA's
                 # options dialog only; not persisted, logged or exported.
                 lat = number(response.state.get("lat"), -90, 90, 6)

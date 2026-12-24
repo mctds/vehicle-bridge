@@ -1,3 +1,10 @@
+## 0.3.0b3 (pre-release)
+
+- DTSP owner-selectable online 0/1 mapping after comparison with official App; unknown code remains unavailable.
+- Explicit source coordinate options off/GCJ-02/WGS84; offline GCJ-02 inverse conversion with retained BSD notice.
+- Preserve prior WGS84 setting and authentication; no new requests or extra dependencies.
+- Last cloud-reported position, not live tracking. Values must be verified against the vehicle.
+
 ## 0.3.0b2 (pre-release)
 
 - Chery account mode: App-aligned sensors, explicit enum mapping for DTSP and unknown-safe grouped door/window states; integrate pinned SDK tyre health parser.

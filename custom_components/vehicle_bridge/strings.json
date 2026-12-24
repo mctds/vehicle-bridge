@@ -75,10 +75,12 @@
     "step": {
       "init": {
         "title": "Vehicle settings",
-        "description": "Local preview of last retrieved raw coordinates: {coordinate_sample} (latitude, longitude, unknown datum). Verify independently before enabling location. Do not share coordinates. Settings do not trigger a new login or bypass the minimum 30-minute read interval.",
+        "description": "Local raw coordinates: {coordinate_sample} (latitude, longitude). Current online code: {online_code}. For DTSP, compare GCJ-02 against the known App location. Select the online mapping only after confirming against the App. No new login or extra request.",
         "data": {
           "interval": "Poll interval (minutes)",
-          "verified_wgs84": "Coordinates independently verified as WGS84; enable map tracker"
+          "verified_wgs84": "Coordinates independently verified as WGS84; enable map tracker",
+          "coordinate_mode": "Location source coordinates",
+          "online_encoding": "Online code mapping (compare with App)"
         }
       }
     },

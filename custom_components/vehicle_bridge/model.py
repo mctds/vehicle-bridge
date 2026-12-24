@@ -121,7 +121,7 @@ def group_state(raw, keys, closed, open_codes):
         return "已关"
     return None
 
-def decode_chery_sdk(raw, location=False, protocol="1"):
+def decode_chery_sdk(raw, location=False, protocol="1", coordinate="wgs84", online_encoding="unverified"):
     """Read only documented values; DTSP state mappings backed by App comparisons."""
     if not isinstance(raw, dict) or protocol not in ("0", "1"):
         raise ValueError("invalid status")
@@ -155,6 +155,11 @@ def decode_chery_sdk(raw, location=False, protocol="1"):
             result["online"] = "在线" if online else "离线"
         elif isinstance(online, str) and online.lower() in ("online", "offline"):
             result["online"] = "在线" if online.lower() == "online" else "离线"
+        elif type(online) in (int, str) and str(online) in ("0", "1"):
+            if online_encoding == "0_offline":
+                result["online"] = "在线" if str(online) == "1" else "离线"
+            elif online_encoding == "0_online":
+                result["online"] = "在线" if str(online) == "0" else "离线"
     health = vehicle_health(raw, "dtsp" if protocol == "1" else "ntsp")
     wheels = {"front_left": "fl", "front_right": "fr", "rear_left": "rl", "rear_right": "rr"}
     for tyre in health["tyres"]:
@@ -166,7 +171,11 @@ def decode_chery_sdk(raw, location=False, protocol="1"):
     # The SDK does not establish the coordinate system; never auto-enable map.
     lat, lon = number(raw.get("lat"), -90, 90, 6), number(raw.get("lon"), -180, 180, 6)
     if location and lat not in (None, 0) and lon not in (None, 0):
-        result["position"] = {"latitude": lat, "longitude": lon}
+        if coordinate == "gcj02":
+            from .coordinate import gcj2wgs_exact
+            lat, lon = gcj2wgs_exact(lat, lon)
+        if coordinate in ("wgs84", "gcj02"):
+            result["position"] = {"latitude": round(lat, 6), "longitude": round(lon, 6)}
     if not result or set(result) <= {"source_time"}:
         raise ValueError("no validated vehicle status")
     result["fetched_time"] = now()

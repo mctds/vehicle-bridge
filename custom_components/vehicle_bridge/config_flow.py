@@ -185,9 +185,17 @@ class VehicleBridgeOptionsFlow(config_entries.OptionsFlowWithReload):
             vol.Required("interval", default=entry.options.get("interval", entry.data.get("interval", DEFAULT_INTERVAL))):
                 NumberSelector(NumberSelectorConfig(min=30, max=1440, step=1, mode=NumberSelectorMode.BOX, unit_of_measurement="min")),
         }
-        if entry.data["brand"] == "chery":
+        if entry.data["mode"] == "chery_sdk":
+            legacy_location = "wgs84" if entry.options.get("verified_wgs84", entry.data.get("verified_wgs84", False)) else "off"
+            fields[vol.Required("coordinate_mode", default=entry.options.get("coordinate_mode", legacy_location))] = SelectSelector(SelectSelectorConfig(
+                options=[SelectOptionDict(value="off", label="关闭定位"), SelectOptionDict(value="gcj02", label="高德 GCJ-02（DTSP 建议核对）"), SelectOptionDict(value="wgs84", label="GPS WGS84")], mode=SelectSelectorMode.DROPDOWN))
+            if entry.data.get("protocol") == "1":
+                fields[vol.Required("online_encoding", default=entry.options.get("online_encoding", "unverified"))] = SelectSelector(SelectSelectorConfig(
+                    options=[SelectOptionDict(value="unverified", label="未核实（不猜测）"), SelectOptionDict(value="0_offline", label="0=离线，1=在线"), SelectOptionDict(value="0_online", label="0=在线，1=离线")], mode=SelectSelectorMode.DROPDOWN))
+        elif entry.data["brand"] == "chery":
             fields[vol.Optional("verified_wgs84", default=entry.options.get("verified_wgs84", entry.data.get("verified_wgs84", False)))] = BooleanSelector()
         sample = getattr(getattr(entry, "runtime_data", None), "chery_coordinate_sample", None)
         sample_text = f"{sample[0]:.6f}, {sample[1]:.6f}" if sample else "—"
+        code = getattr(getattr(entry, "runtime_data", None), "chery_online_code", None)
         return self.async_show_form(step_id="init", data_schema=vol.Schema(fields),
-                                    description_placeholders={"coordinate_sample": sample_text})
+                                    description_placeholders={"coordinate_sample": sample_text, "online_code": code if code is not None else "—"})
