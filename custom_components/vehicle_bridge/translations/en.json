@@ -28,11 +28,14 @@
       },
       "chery_vehicle": {
         "title": "Select linked vehicle",
-        "description": "Read the linked vehicle cloud snapshot every 30 minutes by default, without waking the vehicle. Leave location off until the coordinate system is independently verified.",
+        "description": "Select vehicle, location and status mapping before submitting once. Location defaults off. Leave unknown online codes unverified. Temporary debug polls every ten minutes and expires after thirty minutes.",
         "data": {
           "vehicle": "Vehicle (last 4 VIN digits)",
           "interval": "Poll interval (minutes)",
-          "verified_wgs84": "WGS84 independently verified"
+          "verified_wgs84": "WGS84 independently verified",
+          "coordinate_mode": "Location source coordinates",
+          "online_encoding": "Online code mapping (DTSP)",
+          "debug_enabled": "Temporary 10-minute debug mode (expires in 30 minutes)"
         }
       }
     },
@@ -80,7 +83,8 @@
           "interval": "Poll interval (minutes)",
           "verified_wgs84": "Coordinates independently verified as WGS84; enable map tracker",
           "coordinate_mode": "Location source coordinates",
-          "online_encoding": "Online code mapping (compare with App)"
+          "online_encoding": "Online code mapping (compare with App)",
+          "debug_enabled": "Temporary 10-minute debug mode (expires in 30 minutes)"
         }
       }
     },

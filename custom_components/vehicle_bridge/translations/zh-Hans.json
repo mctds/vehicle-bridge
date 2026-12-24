@@ -28,11 +28,14 @@
       },
       "chery_vehicle": {
         "title": "选择本人绑定车辆",
-        "description": "只读取已绑定车辆。默认每30分钟查询一次云端快照，不唤醒车辆。经纬度坐标系未核实前不要启用定位。",
+        "description": "选好车辆、定位和状态映射，一次提交。定位默认关闭；在线码未知请选未核实。临时调试每10分钟查询、30分钟后自动恢复常规间隔。",
         "data": {
           "vehicle": "车辆（VIN 后四位）",
           "interval": "查询间隔（分钟）",
-          "verified_wgs84": "确认位置坐标为 WGS84"
+          "verified_wgs84": "确认位置坐标为 WGS84",
+          "coordinate_mode": "定位坐标系",
+          "online_encoding": "在线状态码（DTSP）",
+          "debug_enabled": "10分钟临时调试（30分钟后自动恢复）"
         }
       }
     },
@@ -80,7 +83,8 @@
           "interval": "查询间隔（分钟）",
           "verified_wgs84": "已独立确认坐标是 WGS84，启用地图位置",
           "coordinate_mode": "定位坐标系",
-          "online_encoding": "在线状态码（对照 App）"
+          "online_encoding": "在线状态码（对照 App）",
+          "debug_enabled": "10分钟临时调试（30分钟后自动恢复）"
         }
       }
     },
