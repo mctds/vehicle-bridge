@@ -1,6 +1,6 @@
 """Never expose the query, VIN, coordinates, or actual measurement values."""
 async def async_get_config_entry_diagnostics(hass, entry):
-    result = {"version": "0.3.0b3", "brand": entry.data["brand"],
+    result = {"version": "0.3.0b4", "brand": entry.data["brand"],
               "mode": entry.data["mode"], "paused": bool(entry.data.get("paused")),
               "interval": entry.options.get("interval", entry.data.get("interval", 30))}
     if entry.data["mode"] == "chery_sdk":
@@ -9,4 +9,7 @@ async def async_get_config_entry_diagnostics(hass, entry):
         # the App; never include actual coordinates/measurements or credentials.
         result["online_code_unverified"] = getattr(coordinator, "chery_online_code", None)
         result["location_sample_available"] = bool(getattr(coordinator, "chery_coordinate_sample", None))
+        result["snapshot_cached"] = bool(getattr(coordinator,"snapshot_cached",False))
+        result["data_status"] = getattr(coordinator,"status","未初始化")
+        result["effective_interval"] = getattr(coordinator,"interval_seconds",1800)//60
     return result

@@ -1,3 +1,11 @@
+## 0.3.0b4 (pre-release)
+
+- One-step setup of coordinate source, online mapping, debug and interval after login.
+- Temporary Chery-only 10-minute polling for 30 minutes, persistent expiry and normal minimum of 30 minutes. No bypass of auth pause/429.
+- Local last-successful decoded snapshot survives cooldown/reload/network failures/limits; diagnostic and per-entity attributes clearly identify cached values. A successful partial query replaces the snapshot; only missing fields become unavailable.
+- Reconfiguration reuses an existing snapshot and in-memory raw coordinate/online code, without additional network reads. Cache includes converted location only while owner enabled it; raw coordinates never persisted.
+- No new network endpoints, car control, wake action or dependencies.
+
 ## 0.3.0b3 (pre-release)
 
 - DTSP owner-selectable online 0/1 mapping after comparison with official App; unknown code remains unavailable.

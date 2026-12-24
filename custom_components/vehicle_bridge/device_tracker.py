@@ -26,3 +26,10 @@ class VehicleTracker(VehicleEntity, TrackerEntity):
     @property
     def longitude(self):
         return (self.coordinator.data or {}).get("position", {}).get("longitude")
+
+
+    @property
+    def extra_state_attributes(self):
+        return {"data_status": getattr(self.coordinator, "status", "未知"),
+                "cached_snapshot": getattr(self.coordinator, "snapshot_cached", False),
+                "last_successful_read": (self.coordinator.data or {}).get("fetched_time")}

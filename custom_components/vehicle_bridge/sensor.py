@@ -3,6 +3,7 @@ from datetime import datetime
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.entity import EntityCategory
 from .entity import VehicleEntity
 from .model import CHERY_APP_FIELDS, FIELDS
 KEYS = {
@@ -37,6 +38,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
             added.update(keys)
             async_add_entities([VehicleSensor(coordinator, key) for key in keys])
     add_supported()
+    async_add_entities([SnapshotStatus(coordinator)])
     entry.async_on_unload(coordinator.async_add_listener(add_supported))
 
 class VehicleSensor(VehicleEntity, SensorEntity):
@@ -53,3 +55,29 @@ class VehicleSensor(VehicleEntity, SensorEntity):
         if value is not None and self.device_class == SensorDeviceClass.TIMESTAMP:
             return datetime.fromisoformat(value)
         return value
+
+
+    @property
+    def extra_state_attributes(self):
+        if self.coordinator.entry.data["mode"] != "chery_sdk":
+            return None
+        return {"data_status": self.coordinator.status,
+                "cached_snapshot": self.coordinator.snapshot_cached,
+                "last_successful_read": (self.coordinator.data or {}).get("fetched_time")}
+
+
+class SnapshotStatus(VehicleEntity, SensorEntity):
+    _attr_name = "数据状态"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_icon = "mdi:information-outline"
+
+    def __init__(self, coordinator):
+        super().__init__(coordinator, "snapshot_status")
+
+    @property
+    def available(self):
+        return True
+
+    @property
+    def native_value(self):
+        return self.coordinator.status

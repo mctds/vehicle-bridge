@@ -11,9 +11,29 @@ from homeassistant.helpers.selector import (
     TextSelector, TextSelectorConfig, TextSelectorType,
 )
 
-from .const import BRANDS, DEFAULT_INTERVAL, DOMAIN
+from .const import BRANDS, DEFAULT_INTERVAL, DOMAIN, DEBUG_DURATION
 from .transport import loads, validate, Rejected, TooMany, NetworkError
 from .chery_sdk import login_chery, CheryAuthError, UnsupportedVehicle
+
+def coordinate_selector():
+    return SelectSelector(SelectSelectorConfig(options=[
+        SelectOptionDict(value="off", label="关闭定位"),
+        SelectOptionDict(value="gcj02", label="高德 GCJ-02（DTSP 建议核对）"),
+        SelectOptionDict(value="wgs84", label="GPS WGS84")], mode=SelectSelectorMode.DROPDOWN))
+
+def online_selector():
+    return SelectSelector(SelectSelectorConfig(options=[
+        SelectOptionDict(value="unverified", label="未核实（不猜测）"),
+        SelectOptionDict(value="0_offline", label="0=离线，1=在线"),
+        SelectOptionDict(value="0_online", label="0=在线，1=离线")], mode=SelectSelectorMode.DROPDOWN))
+
+def debug_deadline(enabled, previous=0):
+    now = time.time()
+    if not enabled:
+        return 0
+    if type(previous) in (int, float) and now < previous <= now + DEBUG_DURATION:
+        return previous
+    return now + DEBUG_DURATION
 
 class VehicleBridgeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
@@ -141,14 +161,23 @@ class VehicleBridgeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 previous = self._editing.data if self._editing else {}
                 return await self._finish({**self._selection, "vin": car["vin"], "protocol": car["platform"],
                     "session": self._account.session, "interval": int(user_input.get("interval", DEFAULT_INTERVAL)),
-                    "verified_wgs84": bool(user_input.get("verified_wgs84", False)), "paused": False,
+                    "coordinate_mode": user_input.get("coordinate_mode", "off"),
+                    "online_encoding": user_input.get("online_encoding", "unverified") if car["platform"]=="1" else "unverified",
+                    "debug_until": debug_deadline(user_input.get("debug_enabled", False), self._editing.options.get("debug_until", previous.get("debug_until",0)) if self._editing else 0),
+                    "paused": False, "last_snapshot": previous.get("last_snapshot", {}),
                     "last_attempt": previous.get("last_attempt", 0), "retry_after": previous.get("retry_after", 0)})
         choices = [SelectOptionDict(value=str(i), label=f"VIN ****{car['vin'][-4:]} · {'NTSP' if car['platform'] == '0' else 'DTSP'}") for i, car in enumerate(cars)]
-        return self.async_show_form(step_id="chery_vehicle", data_schema=vol.Schema({
+        defaults = {**self._editing.data, **self._editing.options} if self._editing else {}
+        legacy_mode = "wgs84" if defaults.get("verified_wgs84") else "off"
+        fields = {
             vol.Required("vehicle", default="0" if len(cars) == 1 else vol.UNDEFINED): SelectSelector(SelectSelectorConfig(options=choices, mode=SelectSelectorMode.DROPDOWN)),
-            vol.Required("interval", default=DEFAULT_INTERVAL): NumberSelector(NumberSelectorConfig(min=30, max=1440, step=1, mode=NumberSelectorMode.BOX, unit_of_measurement="min")),
-            vol.Optional("verified_wgs84", default=False): BooleanSelector(),
-        }), errors=errors)
+            vol.Required("interval", default=defaults.get("interval", DEFAULT_INTERVAL)): NumberSelector(NumberSelectorConfig(min=30, max=1440, step=1, mode=NumberSelectorMode.BOX, unit_of_measurement="min")),
+            vol.Optional("coordinate_mode", default=defaults.get("coordinate_mode", legacy_mode)): coordinate_selector(),
+            vol.Optional("debug_enabled", default=defaults.get("debug_until", 0)>time.time()): BooleanSelector(),
+        }
+        if any(car["platform"] == "1" for car in cars):
+            fields[vol.Optional("online_encoding", default=defaults.get("online_encoding", "unverified"))] = online_selector()
+        return self.async_show_form(step_id="chery_vehicle", data_schema=vol.Schema(fields), errors=errors)
 
     async def async_step_reconfigure(self, user_input=None):
         self._editing = self._get_reconfigure_entry()
@@ -166,6 +195,17 @@ class VehicleBridgeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if self._editing.unique_id != identity:
                 return self.async_abort(reason="wrong_vehicle")
             # Complete replacement so old sensitive queries are removed, not merged.
+            if data["mode"] == "chery_sdk":
+                opts = {**self._editing.options, **{k:data[k] for k in ("interval","coordinate_mode","online_encoding","debug_until")}}
+                snapshot = data.get("last_snapshot", {})
+                if isinstance(snapshot, dict) and isinstance(snapshot.get("values"), dict):
+                    values = dict(snapshot["values"])
+                    if snapshot.get("coordinate_mode") != data["coordinate_mode"] or data["coordinate_mode"] == "off":
+                        values.pop("position", None)
+                    if snapshot.get("online_encoding") != data["online_encoding"]:
+                        values.pop("online", None)
+                    data["last_snapshot"] = {**snapshot, "values":values}
+                return self.async_update_reload_and_abort(self._editing, data=data, options=opts, title=title)
             return self.async_update_reload_and_abort(self._editing, data=data, title=title)
         # HA's standard unique ID reservation also prevents concurrent duplicates.
         await self.async_set_unique_id(identity)
@@ -180,6 +220,38 @@ class VehicleBridgeOptionsFlow(config_entries.OptionsFlowWithReload):
         if entry.data["mode"] == "demo":
             return self.async_abort(reason="demo_options_unavailable")
         if user_input is not None:
+            if entry.data["mode"] == "chery_sdk":
+                previous = entry.options.get("debug_until", entry.data.get("debug_until", 0))
+                user_input = {**user_input}
+                user_input["debug_until"] = debug_deadline(user_input.pop("debug_enabled", False), previous)
+                # Reuse the already-received preview when changing settings:
+                # no new request and no persistent raw coordinates.
+                coordinator = getattr(entry, "runtime_data", None)
+                current = getattr(coordinator, "data", None)
+                if isinstance(current, dict) and current.get("fetched_time"):
+                    from .model import CHERY_APP_FIELDS
+                    values = {k:v for k,v in current.items() if k in CHERY_APP_FIELDS or k=="fetched_time"}
+                    point = getattr(coordinator, "chery_coordinate_sample", None)
+                    mode = user_input.get("coordinate_mode", "off")
+                    if point and mode in ("gcj02", "wgs84"):
+                        if mode == "gcj02":
+                            from .coordinate import gcj2wgs_exact
+                            point=gcj2wgs_exact(*point)
+                        values["position"]={"latitude": round(point[0],6), "longitude": round(point[1],6)}
+                    elif mode != "off" and mode == getattr(coordinator,"coordinate_mode",None) and "position" in current:
+                        values["position"]=current["position"]
+                    code=getattr(coordinator,"chery_online_code",None)
+                    encoding=user_input.get("online_encoding","unverified")
+                    if code in ("0","1") and encoding in ("0_offline","0_online"):
+                        values["online"]="在线" if code == ("1" if encoding=="0_offline" else "0") else "离线"
+                    elif encoding != getattr(coordinator,"online_encoding","unverified"):
+                        values.pop("online",None)
+                    self.hass.config_entries.async_update_entry(entry,data={**entry.data,"last_snapshot":{
+                        "values": values,"coordinate_mode":mode,"online_encoding":encoding}})
+                elif user_input.get("coordinate_mode")=="off" and isinstance(entry.data.get("last_snapshot"),dict):
+                    snapshot=entry.data["last_snapshot"]
+                    values={k:v for k,v in snapshot.get("values",{}).items() if k!="position"}
+                    self.hass.config_entries.async_update_entry(entry,data={**entry.data,"last_snapshot":{**snapshot,"values":values}})
             return self.async_create_entry(title="", data=user_input)
         fields = {
             vol.Required("interval", default=entry.options.get("interval", entry.data.get("interval", DEFAULT_INTERVAL))):
@@ -187,11 +259,10 @@ class VehicleBridgeOptionsFlow(config_entries.OptionsFlowWithReload):
         }
         if entry.data["mode"] == "chery_sdk":
             legacy_location = "wgs84" if entry.options.get("verified_wgs84", entry.data.get("verified_wgs84", False)) else "off"
-            fields[vol.Required("coordinate_mode", default=entry.options.get("coordinate_mode", legacy_location))] = SelectSelector(SelectSelectorConfig(
-                options=[SelectOptionDict(value="off", label="关闭定位"), SelectOptionDict(value="gcj02", label="高德 GCJ-02（DTSP 建议核对）"), SelectOptionDict(value="wgs84", label="GPS WGS84")], mode=SelectSelectorMode.DROPDOWN))
+            fields[vol.Required("coordinate_mode", default=entry.options.get("coordinate_mode", entry.data.get("coordinate_mode", legacy_location)))] = coordinate_selector()
             if entry.data.get("protocol") == "1":
-                fields[vol.Required("online_encoding", default=entry.options.get("online_encoding", "unverified"))] = SelectSelector(SelectSelectorConfig(
-                    options=[SelectOptionDict(value="unverified", label="未核实（不猜测）"), SelectOptionDict(value="0_offline", label="0=离线，1=在线"), SelectOptionDict(value="0_online", label="0=在线，1=离线")], mode=SelectSelectorMode.DROPDOWN))
+                fields[vol.Required("online_encoding", default=entry.options.get("online_encoding", entry.data.get("online_encoding","unverified")))] = online_selector()
+            fields[vol.Optional("debug_enabled", default=entry.options.get("debug_until", entry.data.get("debug_until",0))>time.time())] = BooleanSelector()
         elif entry.data["brand"] == "chery":
             fields[vol.Optional("verified_wgs84", default=entry.options.get("verified_wgs84", entry.data.get("verified_wgs84", False)))] = BooleanSelector()
         sample = getattr(getattr(entry, "runtime_data", None), "chery_coordinate_sample", None)
