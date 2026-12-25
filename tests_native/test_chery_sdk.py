@@ -366,3 +366,93 @@ async def test_change_map_and_status_without_second_request(hass):
         await hass.async_block_till_done()
         assert "position" not in entry.data["last_snapshot"]["values"]
         assert query.call_count==1
+
+def test_sdk_401_stage_and_renewal_are_distinct():
+    from custom_components.vehicle_bridge.chery_sdk import CheryAuthError
+    vehicle_list=app_ok([{"vin":VIN,"platform":"1"}])
+    rejected=MockOpener((_VEHICLES,vehicle_list),(_DTSP,401))
+    out=query_chery_sdk(SESSION,VIN,"1",opener=rejected)
+    assert isinstance(out.error,CheryAuthError)
+    assert (out.error.stage,out.error.kind,out.error.code)==("vehicle_state","http_auth","401")
+    assert len(rejected.calls)==2
+    recovered=MockOpener((_VEHICLES,vehicle_list),(_SDK_TOKEN,app_ok(SDK)),(_DTSP,{"resultCode":"200","data":RAW}))
+    out=query_chery_sdk({**SESSION,"sdk":{}},VIN,"1",opener=recovered)
+    assert out.error is None and out.state["vin"]==VIN
+    assert len(recovered.calls)==3
+    expired={**SESSION,"app":{**APP,"expireAt":1}}
+    failed_refresh=MockOpener((_REFRESH,401))
+    out=query_chery_sdk(expired,VIN,"1",opener=failed_refresh)
+    assert (out.error.stage,out.error.kind,out.error.code)==("app_refresh","http_auth","401")
+    assert len(failed_refresh.calls)==1
+    business=MockOpener((_VEHICLES,vehicle_list),(_DTSP,{"resultCode":"A08980","resultMessage":PHONE}))
+    out=query_chery_sdk(SESSION,VIN,"1",opener=business)
+    assert (out.error.stage,out.error.kind,out.error.code)==("vehicle_state","business","A08980")
+    assert PHONE not in str(out.error)
+
+@pytest.mark.asyncio
+async def test_sdk_recovery_normal_interval_and_persistent_failure(hass):
+    from pytest_homeassistant.common import MockConfigEntry
+    from custom_components.vehicle_bridge.chery_sdk import CheryAuthError
+    from custom_components.vehicle_bridge.diagnostics import async_get_config_entry_diagnostics
+    entry=MockConfigEntry(domain=DOMAIN,unique_id="chery_chery_sdk",title="Chery",
+        data={"brand":"chery","mode":"chery_sdk","vin":VIN,"protocol":"1","session":SESSION,"interval":30})
+    entry.add_to_hass(hass)
+    with patch("custom_components.vehicle_bridge.coordinator.query_chery_sdk",
+               return_value=PollResult(state=RAW,session=SESSION)) as query:
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        coordinator=entry.runtime_data
+        hass.config_entries.async_update_entry(entry,data={**entry.data,"last_attempt":0})
+        query.return_value=PollResult(session=SESSION,error=CheryAuthError("vehicle_state","401",kind="http_auth"))
+        await coordinator.async_refresh()
+        assert not entry.data.get("paused") and entry.data["chery_sdk_recovery_pending"]
+        assert entry.data["session"]["sdk"]=={}
+        assert coordinator.snapshot_cached and coordinator.data["fuel"]==43.0
+        await coordinator.async_refresh()
+        assert query.call_count==2
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        coordinator=entry.runtime_data
+        assert query.call_count==2
+        hass.config_entries.async_update_entry(entry,data={**entry.data,"last_attempt":0})
+        await coordinator.async_refresh()
+        assert query.call_count==3
+        assert entry.data["paused"]
+        assert "401" in coordinator.status and "车辆状态查询" in coordinator.status
+        await coordinator.async_refresh()
+        assert query.call_count==3 and "401" in coordinator.status
+        diag=await async_get_config_entry_diagnostics(hass,entry)
+        assert "401" in diag["authorization_failure"]
+        assert PHONE not in json.dumps(diag)
+        assert "synthetic" not in json.dumps(diag)
+
+@pytest.mark.asyncio
+async def test_sdk_recovery_success_resets_guard(hass):
+    from pytest_homeassistant.common import MockConfigEntry
+    from custom_components.vehicle_bridge.chery_sdk import CheryAuthError
+    entry=MockConfigEntry(domain=DOMAIN,unique_id="chery_chery_sdk",title="Chery",
+        data={"brand":"chery","mode":"chery_sdk","vin":VIN,"protocol":"1","session":SESSION,"interval":30})
+    entry.add_to_hass(hass)
+    with patch("custom_components.vehicle_bridge.coordinator.query_chery_sdk",
+               return_value=PollResult(state=RAW,session=SESSION)) as query:
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        coordinator=entry.runtime_data
+        hass.config_entries.async_update_entry(entry,data={**entry.data,"last_attempt":0})
+        query.return_value=PollResult(session=SESSION,error=CheryAuthError("vehicle_state","401",kind="http_auth"))
+        await coordinator.async_refresh()
+        hass.config_entries.async_update_entry(entry,data={**entry.data,"last_attempt":0})
+        query.return_value=PollResult(state=RAW,session=SESSION)
+        await coordinator.async_refresh()
+        assert not entry.data["chery_sdk_recovery_pending"]
+        assert not entry.data["chery_failure"]
+        assert not coordinator.snapshot_cached
+        assert query.call_count==3
+        # Rejected APP refresh is not eligible for SDK recovery.
+        hass.config_entries.async_update_entry(entry,data={**entry.data,"last_attempt":0})
+        query.return_value=PollResult(session=SESSION,error=CheryAuthError("app_refresh","401",kind="http_auth"))
+        await coordinator.async_refresh()
+        assert entry.data["paused"]
+        assert "APP 会话续期" in coordinator.status and "401" in coordinator.status
+        assert not entry.data["chery_sdk_recovery_pending"]
