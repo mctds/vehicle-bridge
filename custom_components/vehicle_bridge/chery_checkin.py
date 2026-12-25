@@ -67,7 +67,7 @@ def sign_chery(session, *, opener=None):
             data=payload, method="POST", headers={
             "Content-Type":"application/json", "Accept":"*/*", "Authorization":"Bearer "+token,
             "encryptflag":"true", "Accept-Language":"zh-CN,zh", "Origin":ORIGIN,
-            "Referer":ORIGIN+"/", "User-Agent":"VehicleBridge/0.4.0b8"})
+            "Referer":ORIGIN+"/", "User-Agent":"VehicleBridge/0.4.0b9"})
         network = opener or urllib.request.build_opener(
             urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=ssl.create_default_context()), NoRedirect())
         with network.open(request, timeout=20) as response:

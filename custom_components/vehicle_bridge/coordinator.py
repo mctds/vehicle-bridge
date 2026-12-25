@@ -8,7 +8,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .const import DEFAULT_INTERVAL, MIN_INTERVAL, DEBUG_INTERVAL, DEBUG_DURATION
 from .model import CHERY_APP_FIELDS, GEELY_APP_FIELDS, DEMO, decode, decode_chery_sdk, decode_geely_sdk, number
-from .chery_sdk import query_chery_sdk
+from .chery_sdk import query_chery_sdk, CheryAuthError
 from .geely_sdk import poll_geely, GeelyError
 from .transport import NetworkError, Rejected, TooMany, query
 
@@ -74,14 +74,30 @@ class VehicleCoordinator(DataUpdateCoordinator):
         self.snapshot_cached = False
         raise UpdateFailed(reason) from None
 
+    def _chery_failure_label(self):
+        # Reconstruct safe text from a persistent structured reason.
+        value = self.entry.data.get("chery_failure")
+        if not isinstance(value, dict):
+            return "授权暂停，需重新配置（旧版未记录原因）"
+        e = CheryAuthError(value.get("stage","unknown"), value.get("code"), kind=value.get("kind","guard"))
+        names = {"app_refresh":"APP 会话续期","vehicle_list":"车辆授权列表","sdk_token":"车况 SDK 授权",
+                 "vehicle_state":"车辆状态查询","restore":"会话恢复","sdk_load":"SDK 载入",
+                 "state":"车况查询","unknown":"未知阶段"}
+        kinds = {"http_auth":"HTTP 拒绝","business":"业务拒绝","auth":"授权异常","protocol":"响应结构异常","guard":"安全校验停止"}
+        return f"{names.get(e.stage,'奇瑞查询')}：{kinds[e.kind]}{(' '+e.code) if e.code else ''}"
+
     async def _async_update_data(self):
         if self.demo:
             return decode(self.brand, DEMO[self.brand])
         data = self.entry.data
         now = datetime.now(timezone.utc).timestamp()
         self.interval_seconds = self._effective_interval(now)
+        if data.get("mode") == "chery_sdk" and data.get("chery_sdk_recovery_pending"):
+            self.interval_seconds = max(self.interval_seconds, 1800)
         self.update_interval = timedelta(seconds=self.interval_seconds)
         if data.get("paused"):
+            if data.get("mode") == "chery_sdk" and data.get("chery_failure"):
+                return self._cached(self._chery_failure_label()+"，已暂停")
             return self._cached("授权暂停，需重新配置")
         if data.get("retry_after", 0) > now:
             self.update_interval = timedelta(seconds=max(1, data["retry_after"]-now))
@@ -90,6 +106,8 @@ class VehicleCoordinator(DataUpdateCoordinator):
         if due > now:
             self.update_interval = timedelta(seconds=max(1, due-now))
             if self.sdk_mode:
+                if data.get("mode") == "chery_sdk" and data.get("chery_sdk_recovery_pending"):
+                    return self._cached("车况 SDK 授权待续期，下次正常查询验证")
                 return self._cached("查询冷却中")
             if self.last_update_success and self.data:
                 return self.data
@@ -101,7 +119,7 @@ class VehicleCoordinator(DataUpdateCoordinator):
                 try:
                     response = await self.hass.async_add_executor_job(query_chery_sdk, data["session"], data["vin"], data["protocol"])
                 except Exception:
-                    raise Rejected("SDK 载入或来源核验失败") from None
+                    raise CheryAuthError("sdk_load", kind="guard") from None
                 if response.session and response.session != data["session"]:
                     self._save(session=response.session)
                 if response.error:
@@ -130,6 +148,21 @@ class VehicleCoordinator(DataUpdateCoordinator):
             self._save(retry_after=now + 3600)
             self.update_interval = timedelta(hours=1)
             return self._cached("车企限流，至少暂停一小时")
+        except CheryAuthError as e:
+            failure = {"stage": e.stage, "code": e.code, "kind": e.kind}
+            # Only a confirmed HTTP 401 on the cached vehicle-state route
+            # justifies discarding the SDK token. The next NORMAL poll reuses
+            # the existing account session to obtain a fresh SDK token once.
+            # No extra state call, password login, or security bypass.
+            if (e.stage == "vehicle_state" and e.kind == "http_auth" and e.code == "401"
+                    and not data.get("chery_sdk_recovery_pending")
+                    and isinstance(self.entry.data.get("session"), dict)):
+                session = {**self.entry.data["session"], "sdk": {}}
+                self._save(session=session, chery_sdk_recovery_pending=True, chery_failure=failure)
+                self.update_interval = timedelta(seconds=max(self.normal_seconds, 1800))
+                return self._cached("车况 SDK 授权失效，下次正常查询尝试续期")
+            self._save(paused=True, chery_failure=failure)
+            return self._cached(self._chery_failure_label()+"，已暂停")
         except GeelyError as e:
             self._save(paused=True)
             return self._cached(f"吉利银河读取暂停（{e.stage} / {e.code}）")
@@ -139,6 +172,8 @@ class VehicleCoordinator(DataUpdateCoordinator):
         except NetworkError:
             return self._cached("网络或证书异常，等待下一次刷新")
         if self.sdk_mode:
+            if data.get("mode") == "chery_sdk" and (data.get("chery_failure") or data.get("chery_sdk_recovery_pending")):
+                self._save(chery_failure=None, chery_sdk_recovery_pending=False)
             self._remember_snapshot(result)
         self.status = "成功读取云端快照"
         self.snapshot_cached = False

@@ -32,11 +32,18 @@ _VIN = re.compile(r"[A-HJ-NPR-Z0-9]{17}")
 _SDK_COMMIT = "3d699805c94abed0b42eb2e20bd9855fb22baea4"
 
 
+_ROUTE_STAGE = {_SECRET: "login_secret", _LOGIN: "login", _REFRESH: "app_refresh",
+                _VEHICLES: "vehicle_list", _SDK_TOKEN: "sdk_token",
+                _NTSP: "vehicle_state", _DTSP: "vehicle_state"}
+_STAGES = set(_ROUTE_STAGE.values()) | {"authentication","restore","input","login_or_vehicle_list","state","vehicle_api","sdk_load","unknown"}
+
+
 class CheryAuthError(Rejected):
-    def __init__(self, stage="authentication", code=None):
-        # Stage/code only; never include raw exception, request URL or vendor message.
-        self.stage = stage
-        self.code = str(code) if code is not None and re.fullmatch(r"[0-9]{1,10}", str(code)) else None
+    def __init__(self, stage="authentication", code=None, *, kind="auth"):
+        # Use only fixed stage and error labels; do not expose vendor messages.
+        self.stage = stage if isinstance(stage,str) and stage in _STAGES else "unknown"
+        self.code = str(code) if code is not None and re.fullmatch(r"(?:[0-9]{1,6}|[A-Z]{1,2}[0-9]{3,6})", str(code)) else None
+        self.kind = kind if isinstance(kind,str) and kind in {"http_auth", "auth", "business", "protocol", "guard"} else "guard"
         super().__init__("奇瑞账号认证或车型读取未确认")
 
 
@@ -150,7 +157,7 @@ class GuardedHTTP:
             if exc.code == 429:
                 raise TooMany("车企限流") from None
             if 300 <= exc.code < 500:
-                raise CheryAuthError("vehicle_api", exc.code) from None
+                raise CheryAuthError(_ROUTE_STAGE.get(route,"unknown"), exc.code, kind="http_auth") from None
             raise NetworkError("车企服务器异常") from None
         except (urllib.error.URLError, TimeoutError, OSError):
             raise NetworkError("网络或证书异常") from None
@@ -198,19 +205,30 @@ def _filtered_cache(value):
     return cleaned
 
 
-def _sdk_error(error, classes, stage):
+def _sdk_error(error, classes, stage, route=None):
     AuthError, BusinessError, ProtocolError, UnsupportedFeature, TransportError = classes[3:]
-    if isinstance(error, (TooMany, NetworkError, Rejected)):
+    if isinstance(error, (TooMany, NetworkError, CheryAuthError, UnsupportedVehicle)):
         return error
+    stage = _ROUTE_STAGE.get(route, stage)
+    if isinstance(error, Rejected):
+        return CheryAuthError(stage, kind="guard")
     if isinstance(error, UnsupportedFeature):
         return UnsupportedVehicle("车辆协议不在已允许的 NTSP/DTSP 范围")
     if isinstance(error, TransportError):
         return NetworkError("车企服务暂不可用")
     if isinstance(error, BusinessError):
-        return CheryAuthError(stage, error.code)
-    if isinstance(error, (AuthError, ProtocolError, ValueError, TypeError, KeyError)):
-        return CheryAuthError(stage)
-    return Rejected("SDK 意外异常，已停止")
+        return CheryAuthError(stage, error.code, kind="business")
+    if isinstance(error, AuthError):
+        # The pinned SDK raises exactly this string on HTTP 401. A business
+        # error or malformed response is not evidence of token expiry.
+        if str(error) == "HTTP 401":
+            return CheryAuthError(stage, "401", kind="http_auth")
+        if str(error) == "App business status 401":
+            return CheryAuthError(stage, "401", kind="business")
+        return CheryAuthError(stage, kind="auth")
+    if isinstance(error, (ProtocolError, ValueError, TypeError, KeyError)):
+        return CheryAuthError(stage, kind="protocol")
+    return CheryAuthError(stage, kind="guard")
 
 
 @dataclass(repr=False)
@@ -256,12 +274,14 @@ def query_chery_sdk(session, vin, platform, *, opener=None):
     classes = _sdk()
     Client, _, Store = classes[:3]
     client = None
+    guard = None
     try:
         if platform not in ("0", "1") or not _VIN.fullmatch(vin or ""):
             raise UnsupportedVehicle("车辆类型无效")
         store = Store()
         store.save(_filtered_cache(session))
-        client = Client(store=store, http=GuardedHTTP("poll", vin, opener, platform))
+        guard = GuardedHTTP("poll", vin, opener, platform)
+        client = Client(store=store, http=guard)
         if not client.restore():
             raise CheryAuthError("restore")
         # state() re-checks that VIN is in the authorized account's list and validates
@@ -279,7 +299,7 @@ def query_chery_sdk(session, vin, platform, *, opener=None):
                 cache = _filtered_cache(client.session.to_cache())
             except (Rejected, ValueError, TypeError, KeyError):
                 pass
-        return PollResult(session=cache, error=_sdk_error(error, classes, "state"))
+        return PollResult(session=cache, error=_sdk_error(error, classes, "state", guard.last_route if guard else None))
     finally:
         if client is not None:
             client.close()

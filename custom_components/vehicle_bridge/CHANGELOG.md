@@ -1,3 +1,9 @@
+## 0.4.0b9 (pre-release)
+
+- Chery: preserve sanitized failed authorization stage and code across polling/restarts. Distinguish APP refresh, bound vehicle list, SDK exchange, state read, protocol or safety rejection.
+- A confirmed HTTP 401 on the vehicle-state route clears only the cached SDK credential once; the next normal poll (minimum 30 minutes) may do the existing OEM token exchange. If rejected again, pause with the last successful snapshot. Never automatically log in or retry a state request immediately. No new network route, controls, wake, or extra dependencies.
+- Earlier paused installations lack the initial error; one explicit reconfiguration is needed to gather new results. Existing entity IDs retained. Geely and check-in unchanged. Actual cause of a previously paused owner session remains unverified.
+
 ## 0.4.0b8 (pre-release)
 
 - Add one explicit Chery account daily check-in button and a separate opt-in automatic switch (off by default; after a successful manual request and owner verification).

@@ -12,5 +12,5 @@
   "requirements": [
     "chery-vehicle-sdk @ https://github.com/q10283245/chery-cloud-sdk/archive/3d699805c94abed0b42eb2e20bd9855fb22baea4.zip#subdirectory=python"
   ],
-  "version": "0.4.0b8"
+  "version": "0.4.0b9"
 }
