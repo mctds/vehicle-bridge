@@ -13,3 +13,8 @@
 Public protocol observation: [fmz200/wool_scripts check-in script](https://github.com/fmz200/wool_scripts/blob/main/Scripts/chery/cheryAppSignin.js), December 2026 update. The official consumer origin and SDK encryption parameter match the already pinned SDK. Independently implemented a fixed daily check-in request using the already authorized App access token only; no upstream script execution, token extraction or credential export. No new dependencies, no generic event API, no additional rewards tasks, no vehicle-control routes. Existing read-only transport allowlist is unchanged. TLS validation, no proxy or redirects, bounded response, numeric error only, no network retry. The feature is experimental: actual server acceptance and points must be checked in the official App by the owner.
 
 Offline QA: synthetic SDK credentials and mock opener; verify encrypted payload only requests fixed daily event, exact official path, refusal/429/redirect without retry, invalid/expired token no request, native HA buttons and switch, default off, explicit manual test before enabling, China-day dedup, failed auto disables, no poll/network side effects. Actual check-in is not attempted by tests.
+
+
+## 0.4.0b9 授权暂停与续期
+
+2026-12-25 用户 HA 数据状态显示“授权暂停，需重新配置 · 上次有效快照”。旧版本对认证和结构错误统一暂停，后续轮询丢失错误细节，无法回溯实际原因。新版本保留固定阶段、受限业务码和错误类别，区分 APP 会话续期、车辆列表、SDK token 兑换和车况读取。只有 SDK 车况接口明确 HTTP 401 时，清除本地 SDK token，在下一次正常轮询（至少30分钟）通过已有已授权 APP 会话兑换一次；不立即重试，不自动登录，不绕过认证。若续期后仍失败则暂停，保留上一次正常快照。非认证错误或 APP 授权失败不触发 SDK 续期。旧版已经暂停的账号需本人重新配置一次，才能取得新的诊断。合成网络测试通过；实号掉线原因未证实。
