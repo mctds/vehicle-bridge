@@ -1,3 +1,8 @@
+## 0.4.0b11 (pre-release)
+
+- Chery engine: show known stale, cached or unverifiable-time observations as 熄火（上次上报） / 运行（上次上报）. A contradictory positive speed and stopped code stays 待核实 even in cached or stale data; unknown codes remain unavailable. Expose report freshness independently of conflict/cache assessment, with explicit Chinese explanations and timestamps.
+- Entity IDs, polling intervals, read-only routes, authentication, automatic sign-in and Geely are unchanged. Existing engine automations must treat the historical suffix as non-current; no physical vehicle state is inferred.
+
 ## 0.4.0b10 (pre-release)
 
 - Chery engine: retain original bounded code and separately expose last reported decoded status, cloud report/read times, cache/freshness and contradictory positive speed sample. Display 待核实 for stale (>30 min), cached, unverifiable report time or 0 with positive plausible speed. No reversed mapping, no inference that moving proves engine running, no extra requests. Unverified codes remain unavailable.

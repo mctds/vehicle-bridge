@@ -54,8 +54,13 @@ class VehicleSensor(VehicleEntity, SensorEntity):
         value = (self.coordinator.data or {}).get(self.key)
         if self.key == "engine_status" and self.coordinator.brand == "chery" and value is not None:
             assessment = engine_assessment(self.coordinator.data or {}, self.coordinator.snapshot_cached)
-            if assessment["engine_assessment"] != "cloud_snapshot_only":
+            reason = assessment["engine_assessment"]
+            if reason == "motion_conflict":
                 return "待核实"
+            if reason == "code_unverified":
+                return None
+            if reason != "cloud_snapshot_only":
+                return f"{value}（上次上报）"
         if value is not None and self.device_class == SensorDeviceClass.TIMESTAMP:
             return datetime.fromisoformat(value)
         return value

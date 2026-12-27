@@ -204,29 +204,39 @@ def engine_assessment(values, cached=False, *, now_time=None):
                datetime.fromisoformat(report)).total_seconds()
     except (ValueError, TypeError, OverflowError):
         pass
+    if age is None or age < -300:
+        freshness = "report_time_unverified"
+    elif age > 1800:
+        freshness = "stale_cloud_report"
+    else:
+        freshness = "cloud_snapshot_only"
+    # Contradictory observations stay uncertain even when old or cached.
+    # Age alone does not invalidate a previously reported engine code.
     if observed not in ("熄火", "运行"):
         reason = "code_unverified"
-    elif cached:
-        reason = "cached_snapshot"
-    elif age is None or age < -300:
-        reason = "report_time_unverified"
-    elif age > 1800:
-        reason = "stale_cloud_report"
     elif observed == "熄火" and motion == "moving":
         reason = "motion_conflict"
+    elif cached:
+        reason = "cached_snapshot"
     else:
-        reason = "cloud_snapshot_only"
+        reason = freshness
     explanations = {
         "code_unverified": "发动机原始码缺失或未验证，无法判断",
         "cached_snapshot": "上一次有效云端快照，不是当前发动机状态",
-        "report_time_unverified": "车辆上报时间缺失或异常，待核实",
-        "stale_cloud_report": "车辆上报超过30分钟，待核实",
+        "report_time_unverified": "车辆上报时间缺失或异常，无法确认时效",
+        "stale_cloud_report": "车辆上报超过30分钟，非当前车况",
         "motion_conflict": "同一快照含正车速但发动机报码熄火，待核实",
         "cloud_snapshot_only": "云端上报值，非实时仪表状态",
     }
+    explanation = explanations[reason]
+    if cached and reason != "cached_snapshot":
+        explanation += "；" + explanations["cached_snapshot"]
+    if freshness != reason and freshness != "cloud_snapshot_only":
+        explanation += "；" + explanations[freshness]
     return {"engine_raw_code": raw_code, "engine_motion_evidence": motion,
             "engine_last_observed": observed, "engine_assessment": reason,
-            "发动机状态说明": explanations[reason],
+            "engine_report_freshness": freshness,
+            "发动机状态说明": explanation,
             "vehicle_report_time": report,
             "report_age_seconds": max(0, round(age)) if age is not None else None}
 
