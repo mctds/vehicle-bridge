@@ -466,8 +466,9 @@ def test_engine_assessment_never_guesses_from_motion():
     assert values["engine_status"] == "熄火"
     assert values["engine_raw_code"] == 0
     assert engine_assessment(values, now_time=now)["engine_assessment"] == "motion_conflict"
-    assert engine_assessment(values, True, now_time=now)["engine_assessment"] == "cached_snapshot"
-    assert engine_assessment(values, now_time=now + timedelta(minutes=31))["engine_assessment"] == "stale_cloud_report"
+    assert engine_assessment(values, True, now_time=now)["engine_assessment"] == "motion_conflict"
+    assert engine_assessment(values, now_time=now + timedelta(minutes=31))["engine_assessment"] == "motion_conflict"
+    assert engine_assessment(values, now_time=now + timedelta(minutes=31))["engine_report_freshness"] == "stale_cloud_report"
     running = decode_chery_sdk({**fresh, "engineState": "1", "speedCar": 0})
     assert running["engine_status"] == "运行"
     assert engine_assessment(running, now_time=now)["engine_assessment"] == "cloud_snapshot_only"
@@ -476,7 +477,7 @@ def test_engine_assessment_never_guesses_from_motion():
         assert "engine_status" not in unknown
         assert engine_assessment(unknown, now_time=now)["engine_assessment"] == "code_unverified"
         assert "无法判断" in engine_assessment(unknown, now_time=now)["发动机状态说明"]
-    assert engine_assessment(decode_chery_sdk({**fresh, "time": None}), now_time=now)["engine_assessment"] == "report_time_unverified"
+    assert engine_assessment(decode_chery_sdk({**fresh, "time": None, "speedCar": 0}), now_time=now)["engine_assessment"] == "report_time_unverified"
     assert engine_assessment(decode_chery_sdk({**fresh, "speedCar": 255}), now_time=now)["engine_assessment"] == "cloud_snapshot_only"
 
 
@@ -508,5 +509,52 @@ async def test_engine_native_entity_and_cache_diagnostics(hass):
         await hass.async_block_till_done()
         assert query.call_count==1
         state=hass.states.get(eid)
-        assert state.state=="待核实" and state.attributes["engine_assessment"]=="cached_snapshot"
+        assert state.state=="待核实" and state.attributes["engine_assessment"]=="motion_conflict"
+        assert state.attributes["cached_snapshot"] is True
         assert state.attributes["engine_last_observed"]=="熄火"
+
+
+@pytest.mark.parametrize("engine,speed,age,expected,reason,freshness", [
+    (0, 0, 16529, "熄火（上次上报）", "stale_cloud_report", "stale_cloud_report"),
+    (1, 0, 16529, "运行（上次上报）", "stale_cloud_report", "stale_cloud_report"),
+    (0, 0, 60, "熄火", "cloud_snapshot_only", "cloud_snapshot_only"),
+    (1, 35, 60, "运行", "cloud_snapshot_only", "cloud_snapshot_only"),
+    (0, 35, 16529, "待核实", "motion_conflict", "stale_cloud_report"),
+    (0, 35, None, "待核实", "motion_conflict", "report_time_unverified"),
+    (0, 0, None, "熄火（上次上报）", "report_time_unverified", "report_time_unverified"),
+    (1, 0, -3600, "运行（上次上报）", "report_time_unverified", "report_time_unverified"),
+])
+@pytest.mark.asyncio
+async def test_engine_native_historical_and_conflict_display(hass, engine, speed, age, expected, reason, freshness):
+    from datetime import datetime, timezone, timedelta
+    from pytest_homeassistant.common import MockConfigEntry
+    from homeassistant.helpers import entity_registry as er
+    entry = MockConfigEntry(domain=DOMAIN, unique_id="chery_chery_sdk", title="Chery",
+        data={"brand":"chery","mode":"chery_sdk","vin":VIN,"protocol":"1","session":SESSION,"interval":30})
+    entry.add_to_hass(hass)
+    report = None if age is None else (datetime.now(timezone.utc)-timedelta(seconds=age)).isoformat()
+    sample = {**RAW, "time":report, "engineState":engine, "speedCar":speed}
+    with patch("custom_components.vehicle_bridge.coordinator.query_chery_sdk", return_value=PollResult(state=sample,session=SESSION)) as query:
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        eid = er.async_get(hass).async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_engine_status")
+        state = hass.states.get(eid)
+        assert state.state == expected
+        assert state.attributes["engine_assessment"] == reason
+        assert state.attributes["engine_report_freshness"] == freshness
+        assert state.attributes["engine_raw_code"] == engine
+        assert state.attributes["engine_last_observed"] == ("熄火" if engine == 0 else "运行")
+        assert state.attributes["cached_snapshot"] is False
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        assert query.call_count == 1
+        state = hass.states.get(eid)
+        assert state.attributes["cached_snapshot"] is True
+        assert state.attributes["engine_report_freshness"] == freshness
+        if reason == "motion_conflict":
+            assert state.state == "待核实"
+            assert state.attributes["engine_assessment"] == "motion_conflict"
+        else:
+            assert state.state == ("熄火（上次上报）" if engine == 0 else "运行（上次上报）")
+            assert state.attributes["engine_assessment"] == "cached_snapshot"
