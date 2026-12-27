@@ -456,3 +456,57 @@ async def test_sdk_recovery_success_resets_guard(hass):
         assert entry.data["paused"]
         assert "APP 会话续期" in coordinator.status and "401" in coordinator.status
         assert not entry.data["chery_sdk_recovery_pending"]
+
+def test_engine_assessment_never_guesses_from_motion():
+    from datetime import datetime, timezone, timedelta
+    from custom_components.vehicle_bridge.model import decode_chery_sdk, engine_assessment
+    now = datetime(2026, 12, 27, 5, tzinfo=timezone.utc)
+    fresh = {**RAW, "time": now.isoformat(), "engineState": "0", "speedCar": "35"}
+    values = decode_chery_sdk(fresh)
+    assert values["engine_status"] == "熄火"
+    assert values["engine_raw_code"] == 0
+    assert engine_assessment(values, now_time=now)["engine_assessment"] == "motion_conflict"
+    assert engine_assessment(values, True, now_time=now)["engine_assessment"] == "cached_snapshot"
+    assert engine_assessment(values, now_time=now + timedelta(minutes=31))["engine_assessment"] == "stale_cloud_report"
+    running = decode_chery_sdk({**fresh, "engineState": "1", "speedCar": 0})
+    assert running["engine_status"] == "运行"
+    assert engine_assessment(running, now_time=now)["engine_assessment"] == "cloud_snapshot_only"
+    for bad in (None, True, "65535", "text", 2, 0.0001):
+        unknown = decode_chery_sdk({**fresh, "engineState": bad})
+        assert "engine_status" not in unknown
+        assert engine_assessment(unknown, now_time=now)["engine_assessment"] == "code_unverified"
+        assert "无法判断" in engine_assessment(unknown, now_time=now)["发动机状态说明"]
+    assert engine_assessment(decode_chery_sdk({**fresh, "time": None}), now_time=now)["engine_assessment"] == "report_time_unverified"
+    assert engine_assessment(decode_chery_sdk({**fresh, "speedCar": 255}), now_time=now)["engine_assessment"] == "cloud_snapshot_only"
+
+
+@pytest.mark.asyncio
+async def test_engine_native_entity_and_cache_diagnostics(hass):
+    from datetime import datetime, timezone
+    from pytest_homeassistant.common import MockConfigEntry
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.vehicle_bridge.diagnostics import async_get_config_entry_diagnostics
+    entry=MockConfigEntry(domain=DOMAIN,unique_id="chery_chery_sdk",title="Chery",
+        data={"brand":"chery","mode":"chery_sdk","vin":VIN,"protocol":"1","session":SESSION,"interval":30})
+    entry.add_to_hass(hass)
+    sample={**RAW, "time":datetime.now(timezone.utc).isoformat(), "engineState":0, "speedCar":51}
+    with patch("custom_components.vehicle_bridge.coordinator.query_chery_sdk",return_value=PollResult(state=sample,session=SESSION)) as query:
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        eid=er.async_get(hass).async_get_entity_id("sensor",DOMAIN,f"{entry.entry_id}_engine_status")
+        assert eid
+        state=hass.states.get(eid)
+        assert state.state=="待核实"
+        assert state.attributes["engine_last_observed"]=="熄火"
+        assert state.attributes["engine_assessment"]=="motion_conflict"
+        assert "待核实" in state.attributes["发动机状态说明"]
+        diag=await async_get_config_entry_diagnostics(hass,entry)
+        assert diag["engine"]["engine_raw_code"]==0
+        assert "speedCar" not in repr(diag) and VIN not in repr(diag)
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        assert query.call_count==1
+        state=hass.states.get(eid)
+        assert state.state=="待核实" and state.attributes["engine_assessment"]=="cached_snapshot"
+        assert state.attributes["engine_last_observed"]=="熄火"

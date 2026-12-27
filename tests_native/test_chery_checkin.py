@@ -100,3 +100,103 @@ async def test_button_and_auto_switch_native(hass):
         assert not any(TOKEN in repr(s.attributes) for s in hass.states.async_all())
         await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()
+
+@pytest.mark.asyncio
+async def test_catchup_reload_and_schedule_dedup(hass):
+    from datetime import datetime, timezone
+    from asyncio import gather
+    entry=MockConfigEntry(domain=DOMAIN,unique_id="chery_chery_sdk",title="Chery",
+        data={"brand":"chery","mode":"chery_sdk","vin":VIN,"protocol":"1","session":session(),
+              "interval":30,"checkin_auto":True,"checkin_validated":True})
+    entry.add_to_hass(hass)
+    with patch("custom_components.vehicle_bridge.coordinator.query_chery_sdk",return_value=PollResult(state=RAW,session=session())) as read, \
+         patch("custom_components.vehicle_bridge.chery_checkin.sign_chery",return_value=CheckinResult(True,"签到请求成功")) as sign, \
+         patch("custom_components.vehicle_bridge.switch.async_track_utc_time_change",return_value=lambda:None) as track, \
+         patch("custom_components.vehicle_bridge.chery_checkin.datetime", wraps=datetime) as clock:
+        # Before 09:00 China, no catch-up. A later HA reload inside the normal
+        # vehicle cooldown may catch up once, without a second vehicle request.
+        clock.now.return_value=datetime(2026,12,27,0,30,tzinfo=timezone.utc)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        assert sign.call_count==0
+        assert "尚未到" in entry.data["checkin_auto_evaluation_reason"]
+        assert await hass.config_entries.async_unload(entry.entry_id)
+        clock.now.return_value=datetime(2026,12,27,5,30,tzinfo=timezone.utc)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        assert read.call_count==1 and sign.call_count==1
+        assert entry.data["checkin_day"]=="2026-12-27"
+        assert entry.data["checkin_auto_result"]=="签到请求成功"
+        # Scheduler racing a refresh must not duplicate a request.
+        clock.now.return_value=datetime(2026,12,28,1,0,tzinfo=timezone.utc)
+        await gather(track.call_args.args[1](None), entry.runtime_data.async_refresh())
+        assert sign.call_count==2
+        assert entry.data["checkin_day"]=="2026-12-28"
+        assert entry.data["checkin_auto_result"]=="签到请求成功"
+        assert read.call_count==1
+        await track.call_args.args[1](None)
+        assert sign.call_count==2
+        assert "今日已尝试" in entry.data["checkin_auto_evaluation_reason"]
+
+
+@pytest.mark.asyncio
+async def test_auto_skip_expired_or_paused_and_unknown_no_retry(hass):
+    from datetime import datetime, timezone
+    expired={**session(),"app":{**session()["app"],"expireAt":1}}
+    entry=MockConfigEntry(domain=DOMAIN,unique_id="chery_chery_sdk",title="Chery",
+        data={"brand":"chery","mode":"chery_sdk","vin":VIN,"protocol":"1","session":expired,
+              "interval":30,"checkin_auto":True,"checkin_validated":True})
+    entry.add_to_hass(hass)
+    with patch("custom_components.vehicle_bridge.coordinator.query_chery_sdk",return_value=PollResult(state=RAW,session=expired)) as read, \
+         patch("custom_components.vehicle_bridge.chery_checkin.sign_chery",return_value=CheckinResult(False,"结果未知，不自动重试")) as sign, \
+         patch("custom_components.vehicle_bridge.switch.async_track_utc_time_change",return_value=lambda:None) as track, \
+         patch("custom_components.vehicle_bridge.chery_checkin.datetime", wraps=datetime) as clock:
+        clock.now.return_value=datetime(2026,12,27,5,30,tzinfo=timezone.utc)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        assert sign.call_count==0 and not entry.data.get("checkin_day")
+        assert "过期" in entry.data["checkin_auto_evaluation_reason"]
+        hass.config_entries.async_update_entry(entry,data={**entry.data,"session":session(),"paused":True})
+        await track.call_args.args[1](None)
+        assert sign.call_count==0 and "暂停" in entry.data["checkin_auto_evaluation_reason"]
+        hass.config_entries.async_update_entry(entry,data={**entry.data,"paused":False})
+        await track.call_args.args[1](None)
+        assert sign.call_count==1 and entry.data["checkin_auto"] is False
+        assert entry.data["checkin_day"]=="2026-12-27"
+        assert "未知" in entry.data["checkin_auto_result"]
+        await track.call_args.args[1](None)
+        assert sign.call_count==1 and read.call_count==1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("same_account,enabled",[(True,True),(True,False),(False,True)])
+async def test_reconfigure_preserves_only_same_account_consent(hass,same_account,enabled):
+    from datetime import datetime, timezone
+    from homeassistant.config_entries import SOURCE_RECONFIGURE
+    from homeassistant.data_entry_flow import FlowResultType
+    from test_chery_sdk import AccountResult, PHONE, PASSWORD
+    prior=session()
+    new={**prior,"phone":PHONE if same_account else "13900000001"}
+    entry=MockConfigEntry(domain=DOMAIN,unique_id="chery_chery_sdk",title="Chery",
+        data={"brand":"chery","mode":"chery_sdk","vin":VIN,"protocol":"1","session":prior,
+              "interval":30,"checkin_auto":enabled,"checkin_validated":True,
+              "checkin_day":"2026-12-27","checkin_result":"签到已记录","checkin_auto_result":"旧结果"})
+    entry.add_to_hass(hass)
+    with patch("custom_components.vehicle_bridge.coordinator.query_chery_sdk",return_value=PollResult(state=RAW,session=prior)) as read, \
+         patch("custom_components.vehicle_bridge.config_flow.login_chery",return_value=AccountResult(new,[{"vin":VIN,"platform":"1"}])), \
+         patch("custom_components.vehicle_bridge.chery_checkin.sign_chery") as sign, \
+         patch("custom_components.vehicle_bridge.chery_checkin.datetime", wraps=datetime) as clock:
+        clock.now.return_value=datetime(2026,12,27,5,30,tzinfo=timezone.utc)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        flow=await hass.config_entries.flow.async_init(DOMAIN,context={"source":SOURCE_RECONFIGURE,"entry_id":entry.entry_id})
+        await hass.config_entries.flow.async_configure(flow["flow_id"],{"brand":"chery","mode":"chery_sdk"})
+        await hass.config_entries.flow.async_configure(flow["flow_id"],{"phone":new["phone"],"password":PASSWORD})
+        result=await hass.config_entries.flow.async_configure(flow["flow_id"],{"vehicle":"0","interval":30})
+        assert result["type"]==FlowResultType.ABORT
+        await hass.async_block_till_done()
+        assert entry.data["checkin_auto"] is (same_account and enabled)
+        assert entry.data["checkin_validated"] is same_account
+        assert entry.data["checkin_day"]==("2026-12-27" if same_account else None)
+        assert entry.data["checkin_auto_result"]==("旧结果" if same_account else None)
+        assert sign.call_count==0
