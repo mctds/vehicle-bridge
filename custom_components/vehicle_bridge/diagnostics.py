@@ -1,6 +1,6 @@
 """Never expose the query, VIN, coordinates, or actual measurement values."""
 async def async_get_config_entry_diagnostics(hass, entry):
-    result = {"version": "0.4.0b9", "brand": entry.data["brand"],
+    result = {"version": "0.4.0b10", "brand": entry.data["brand"],
               "mode": entry.data["mode"], "paused": bool(entry.data.get("paused")),
               "interval": entry.options.get("interval", entry.data.get("interval", 30))}
     if entry.data["mode"] == "geely_sdk":
@@ -17,6 +17,12 @@ async def async_get_config_entry_diagnostics(hass, entry):
         result["snapshot_cached"] = bool(getattr(coordinator,"snapshot_cached",False))
         result["data_status"] = getattr(coordinator,"status","未初始化")
         result["effective_interval"] = getattr(coordinator,"interval_seconds",1800)//60
+        from .model import engine_assessment
+        from .chery_checkin import local_result
+        values = getattr(coordinator, "data", None) or {}
+        result["engine"] = {**engine_assessment(values, result["snapshot_cached"]),
+                            "last_successful_read": values.get("fetched_time")}
+        result["checkin"] = local_result(entry)
         result["sdk_recovery_pending"] = bool(entry.data.get("chery_sdk_recovery_pending"))
         result["authorization_failure"] = coordinator._chery_failure_label() if coordinator and entry.data.get("chery_failure") else None
     return result

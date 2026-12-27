@@ -1,3 +1,9 @@
+## 0.4.0b10 (pre-release)
+
+- Chery engine: retain original bounded code and separately expose last reported decoded status, cloud report/read times, cache/freshness and contradictory positive speed sample. Display 待核实 for stale (>30 min), cached, unverifiable report time or 0 with positive plausible speed. No reversed mapping, no inference that moving proves engine running, no extra requests. Unverified codes remain unavailable.
+- Chery daily sign-in: retain explicit opt-in only for the same account across reconfiguration, never enable an off setting or a different account. Record evaluation time/skip reason separately from last automatic attempt/result. If already enabled and validated, catch up after China 09:00 at normal completed coordinator refresh or cached reload, only with valid existing App session and no prior attempt that day. Shared once-per-account persisted gate, no retries, login, refresh or vehicle wake. Previously off means off.
+- Existing entity IDs, SDK pin, state polling/transport allowlist and Geely behavior stay unchanged. Real vehicle field semantics and daily sign-in remain unverified.
+
 ## 0.4.0b9 (pre-release)
 
 - Chery: preserve sanitized failed authorization stage and code across polling/restarts. Distinguish APP refresh, bound vehicle list, SDK exchange, state read, protocol or safety rejection.

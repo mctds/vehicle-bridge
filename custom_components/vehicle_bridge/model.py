@@ -133,10 +133,21 @@ def decode_chery_sdk(raw, location=False, protocol="1", coordinate="wgs84", onli
     result["source_time"] = chery_stamp(raw.get("time"))
     for key, field, labels in (
         ("lock_status", "doorLock", {0: "已锁车", 1: "已解锁"}),
-        ("engine_status", "engineState", {0: "熄火", 1: "运行"}),
         ("air_status", "airState", {0: "开启", 1: "关闭"}),
     ):
         result[key] = state_enum(raw, field, labels)
+    # Keep only bounded non-identifying observations from the same response.
+    # Positive plausible speed is contradictory evidence, never proof of running.
+    engine = raw.get("engineState")
+    try:
+        raw_code = float(engine) if not isinstance(engine, bool) else None
+        raw_code = int(raw_code) if raw_code is not None and math.isfinite(raw_code) and raw_code.is_integer() and 0 <= raw_code <= 255 else None
+    except (TypeError, ValueError, OverflowError):
+        raw_code = None
+    result["engine_raw_code"] = raw_code
+    result["engine_status"] = {0: "熄火", 1: "运行"}.get(raw_code)
+    speed = number(raw.get("speedCar"), 0, 250)
+    result["engine_motion_evidence"] = ("moving" if speed > 0 else "stationary") if speed is not None else None
     if protocol == "1":
         # DTSP observations: 0=closed and 1=open for doors/trunk/hood;
         # window 2=closed, 1=vent, 3=fully open; roof 1=closed.
@@ -176,10 +187,49 @@ def decode_chery_sdk(raw, location=False, protocol="1", coordinate="wgs84", onli
             lat, lon = gcj2wgs_exact(lat, lon)
         if coordinate in ("wgs84", "gcj02"):
             result["position"] = {"latitude": round(lat, 6), "longitude": round(lon, 6)}
-    if not result or set(result) <= {"source_time"}:
+    if not result or set(result) <= {"source_time", "engine_raw_code", "engine_motion_evidence"}:
         raise ValueError("no validated vehicle status")
     result["fetched_time"] = now()
     return result
+
+def engine_assessment(values, cached=False, *, now_time=None):
+    """Report certainty of the cloud snapshot; do not infer physical engine state."""
+    observed = values.get("engine_status")
+    raw_code = values.get("engine_raw_code")
+    motion = values.get("engine_motion_evidence", "unknown")
+    report = values.get("source_time")
+    age = None
+    try:
+        age = ((now_time or datetime.now(timezone.utc)) -
+               datetime.fromisoformat(report)).total_seconds()
+    except (ValueError, TypeError, OverflowError):
+        pass
+    if observed not in ("熄火", "运行"):
+        reason = "code_unverified"
+    elif cached:
+        reason = "cached_snapshot"
+    elif age is None or age < -300:
+        reason = "report_time_unverified"
+    elif age > 1800:
+        reason = "stale_cloud_report"
+    elif observed == "熄火" and motion == "moving":
+        reason = "motion_conflict"
+    else:
+        reason = "cloud_snapshot_only"
+    explanations = {
+        "code_unverified": "发动机原始码缺失或未验证，无法判断",
+        "cached_snapshot": "上一次有效云端快照，不是当前发动机状态",
+        "report_time_unverified": "车辆上报时间缺失或异常，待核实",
+        "stale_cloud_report": "车辆上报超过30分钟，待核实",
+        "motion_conflict": "同一快照含正车速但发动机报码熄火，待核实",
+        "cloud_snapshot_only": "云端上报值，非实时仪表状态",
+    }
+    return {"engine_raw_code": raw_code, "engine_motion_evidence": motion,
+            "engine_last_observed": observed, "engine_assessment": reason,
+            "发动机状态说明": explanations[reason],
+            "vehicle_report_time": report,
+            "report_age_seconds": max(0, round(age)) if age is not None else None}
+
 
 GEELY_APP_FIELDS={
     "battery":("动力电量","%","battery"),

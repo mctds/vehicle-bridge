@@ -5,7 +5,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.event import async_track_utc_time_change
 from .entity import VehicleEntity
-from .chery_checkin import change_settings, local_result, run_checkin
+from .chery_checkin import change_settings, local_result, evaluate_auto_checkin
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -16,10 +16,9 @@ async def async_setup_entry(hass, entry, async_add_entities):
     async_add_entities([CheryCheckinAuto(coordinator)])
 
     async def daily(_now):
-        if entry.data.get("checkin_auto") is True:
-            result = await run_checkin(coordinator, automatic=True)
-            if not result.accepted:
-                _LOGGER.debug("奇瑞每日签到未执行或未确认")
+        result = await evaluate_auto_checkin(coordinator, trigger="scheduled")
+        if not result.accepted:
+            _LOGGER.debug("奇瑞每日签到未执行或未确认")
     # 01:00 UTC = 09:00 Beijing, unlike host-dependent calendar dates.
     entry.async_on_unload(async_track_utc_time_change(hass, daily, hour=1, minute=0, second=0))
 

@@ -5,7 +5,7 @@ from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import EntityCategory
 from .entity import VehicleEntity
-from .model import CHERY_APP_FIELDS, GEELY_APP_FIELDS, FIELDS
+from .model import CHERY_APP_FIELDS, GEELY_APP_FIELDS, FIELDS, engine_assessment
 KEYS = {
     "geely": ("battery", "range", "odometer", "lock_code", "charge_code", "source_time", "fetched_time"),
     "chery": ("fuel", "range", "odometer", "tire_fl", "tire_fr", "tire_rl", "tire_rr",
@@ -52,6 +52,10 @@ class VehicleSensor(VehicleEntity, SensorEntity):
     @property
     def native_value(self):
         value = (self.coordinator.data or {}).get(self.key)
+        if self.key == "engine_status" and self.coordinator.brand == "chery" and value is not None:
+            assessment = engine_assessment(self.coordinator.data or {}, self.coordinator.snapshot_cached)
+            if assessment["engine_assessment"] != "cloud_snapshot_only":
+                return "待核实"
         if value is not None and self.device_class == SensorDeviceClass.TIMESTAMP:
             return datetime.fromisoformat(value)
         return value
@@ -61,9 +65,13 @@ class VehicleSensor(VehicleEntity, SensorEntity):
     def extra_state_attributes(self):
         if not self.coordinator.sdk_mode:
             return None
-        return {"data_status": self.coordinator.status,
+        values = self.coordinator.data or {}
+        attrs = {"data_status": self.coordinator.status,
                 "cached_snapshot": self.coordinator.snapshot_cached,
-                "last_successful_read": (self.coordinator.data or {}).get("fetched_time")}
+                "last_successful_read": values.get("fetched_time")}
+        if self.key == "engine_status" and self.coordinator.brand == "chery":
+            attrs.update(engine_assessment(values, self.coordinator.snapshot_cached))
+        return attrs
 
 
 class SnapshotStatus(VehicleEntity, SensorEntity):

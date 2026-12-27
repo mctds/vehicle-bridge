@@ -50,6 +50,8 @@ class VehicleCoordinator(DataUpdateCoordinator):
         # Persist decoded results in HA locally. Never persist the raw OEM
         # payload, raw coordinate sample or credentials in the snapshot.
         permitted = self.app_fields.keys() | {"fetched_time"}
+        if self.brand == "chery":
+            permitted |= {"engine_raw_code", "engine_motion_evidence"}
         snapshot = {k: v for k, v in values.items() if k in permitted}
         if self.location and "position" in values:
             snapshot["position"] = values["position"]
@@ -63,7 +65,8 @@ class VehicleCoordinator(DataUpdateCoordinator):
             saved = self.entry.data.get("last_snapshot", {})
             values = saved.get("values") if isinstance(saved, dict) else None
             if isinstance(values, dict) and values.get("fetched_time"):
-                result = {k: v for k, v in values.items() if k in self.app_fields or k == "fetched_time"}
+                result = {k: v for k, v in values.items() if k in self.app_fields or k == "fetched_time" or
+                          (self.brand == "chery" and k in {"engine_raw_code", "engine_motion_evidence"})}
                 if saved.get("online_encoding") != self.online_encoding:
                     result.pop("online", None)
                 if self.location and saved.get("coordinate_mode") == self.coordinate_mode and isinstance(values.get("position"), dict):
@@ -87,6 +90,16 @@ class VehicleCoordinator(DataUpdateCoordinator):
         return f"{names.get(e.stage,'奇瑞查询')}：{kinds[e.kind]}{(' '+e.code) if e.code else ''}"
 
     async def _async_update_data(self):
+        values = await self._refresh_vehicle()
+        # Catch up only after a completed normal refresh/cached reload,
+        # not during cancellation/unload or an unhandled update failure.
+        if (self.entry.data.get("mode") == "chery_sdk" and
+                self.entry.data.get("checkin_auto") is True):
+            from .chery_checkin import evaluate_auto_checkin
+            await evaluate_auto_checkin(self, trigger="normal_refresh")
+        return values
+
+    async def _refresh_vehicle(self):
         if self.demo:
             return decode(self.brand, DEMO[self.brand])
         data = self.entry.data

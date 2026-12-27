@@ -385,13 +385,19 @@ class VehicleBridgeConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             # Complete replacement so old sensitive queries are removed, not merged.
             if data["mode"] == "chery_sdk":
                 opts = {**self._editing.options, **{k:data[k] for k in ("interval","coordinate_mode","online_encoding","debug_until")}}
-                # A new explicit account login must not silently authorize an
-                # account write. Preserve today's attempt only for the same account.
+                # Same verified account retains its explicit existing preference;
+                # never infer opt-in from login or restore a disabled preference.
                 old_session = self._editing.data.get("session", {})
-                same_account = old_session.get("phone") == data.get("session", {}).get("phone")
-                data.update(checkin_auto=False, checkin_validated=False,
-                    checkin_day=self._editing.data.get("checkin_day") if same_account else None,
-                    checkin_result=self._editing.data.get("checkin_result", "尚未签到") if same_account else "尚未签到")
+                old_phone = old_session.get("phone")
+                same_account = isinstance(old_phone, str) and bool(old_phone) and old_phone == data.get("session", {}).get("phone")
+                prior = self._editing.data
+                data.update(checkin_auto=same_account and prior.get("checkin_auto") is True and prior.get("checkin_validated") is True,
+                    checkin_validated=same_account and prior.get("checkin_validated") is True,
+                    checkin_day=prior.get("checkin_day") if same_account else None,
+                    checkin_result=prior.get("checkin_result", "尚未签到") if same_account else "尚未签到")
+                for key in ("checkin_auto_evaluated_at", "checkin_auto_evaluation_reason",
+                            "checkin_auto_result", "checkin_auto_attempt_at"):
+                    data[key] = prior.get(key) if same_account else None
                 snapshot = data.get("last_snapshot", {})
                 if isinstance(snapshot, dict) and isinstance(snapshot.get("values"), dict):
                     values = dict(snapshot["values"])
