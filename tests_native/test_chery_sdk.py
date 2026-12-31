@@ -320,20 +320,39 @@ async def test_first_setup_location_online_debug_and_expiry(hass):
         assert entry.data["coordinate_mode"]=="gcj02"
         assert entry.data["online_encoding"]=="0_online"
         assert time.time()<entry.data["debug_until"]<=time.time()+1800
-        assert coordinator.interval_seconds==600
+        assert coordinator.interval_seconds==300
         assert coordinator._effective_interval(entry.data["debug_until"]+1)==1800
         assert coordinator.data["online"]=="离线" and "position" in coordinator.data
         assert query.call_count==1
         await coordinator.async_refresh()
         assert query.call_count==1
-        # At 11 minutes from preceding query, temporary test cadence permits one read.
-        hass.config_entries.async_update_entry(entry,data={**entry.data,"last_attempt":time.time()-660})
+        # At 4 minutes still respect cooldown, at 6 minutes use new coordinates.
+        hass.config_entries.async_update_entry(entry,data={**entry.data,"last_attempt":time.time()-240})
+        await coordinator.async_refresh()
+        assert query.call_count==1
+        first_tracker=hass.states.async_all("device_tracker")[0]
+        query.return_value=PollResult(state={**RAW,"lat":31.456,"lon":105.456,"time":"2026-12-31T08:00:00+00:00"},session=SESSION)
+        hass.config_entries.async_update_entry(entry,data={**entry.data,"last_attempt":time.time()-360})
         await coordinator.async_refresh()
         assert query.call_count==2
+        tracker=hass.states.async_all("device_tracker")[0]
+        assert tracker.attributes["latitude"]!=first_tracker.attributes["latitude"]
+        assert tracker.attributes["effective_interval_minutes"]==5
+        assert tracker.attributes["vehicle_report_time"]=="2026-12-31T08:00:00+00:00"
+        # A 429 during the fast window must preserve the last location and block further calls.
+        query.return_value=PollResult(session=SESSION,error=TooMany("synthetic"))
+        hass.config_entries.async_update_entry(entry,data={**entry.data,"last_attempt":time.time()-360})
+        await coordinator.async_refresh()
+        assert query.call_count==3 and entry.data["retry_after"]>time.time()+3500
+        assert coordinator.snapshot_cached
+        assert hass.states.async_all("device_tracker")[0].attributes["latitude"]==tracker.attributes["latitude"]
+        await coordinator.async_refresh()
+        assert query.call_count==3
+        hass.config_entries.async_update_entry(entry,data={**entry.data,"retry_after":0})
         # Debug expiry restores 30-min restriction; do not issue an early read.
         hass.config_entries.async_update_entry(entry,data={**entry.data,"last_attempt":time.time()-660,"debug_until":time.time()-1})
         await coordinator.async_refresh()
-        assert query.call_count==2 and coordinator.interval_seconds==1800
+        assert query.call_count==3 and coordinator.interval_seconds==1800
 
 @pytest.mark.asyncio
 async def test_change_map_and_status_without_second_request(hass):
