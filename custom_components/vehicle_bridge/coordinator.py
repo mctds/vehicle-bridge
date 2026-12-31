@@ -6,7 +6,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import DEFAULT_INTERVAL, MIN_INTERVAL, DEBUG_INTERVAL, DEBUG_DURATION
+from .const import DEFAULT_INTERVAL, MIN_INTERVAL, DEBUG_INTERVAL, DEBUG_DURATION, CHERY_DEBUG_INTERVAL
 from .model import CHERY_APP_FIELDS, GEELY_APP_FIELDS, DEMO, decode, decode_chery_sdk, decode_geely_sdk, number
 from .chery_sdk import query_chery_sdk, CheryAuthError
 from .geely_sdk import poll_geely, GeelyError
@@ -39,11 +39,11 @@ class VehicleCoordinator(DataUpdateCoordinator):
         self.hass.config_entries.async_update_entry(self.entry, data={**self.entry.data, **changes})
 
     def _effective_interval(self, now):
-        # Explicit, expiring debug opt-in only for Chery SDK. Regular/manual
+        # Explicit, expiring debug opt-in only for SDK modes. Regular/manual
         # modes remain >=30 minutes. Expiry is persisted across reload/reboot.
         deadline = self.entry.options.get("debug_until", self.entry.data.get("debug_until", 0))
         if self.sdk_mode and type(deadline) in (int, float) and now < deadline <= now + DEBUG_DURATION:
-            return DEBUG_INTERVAL * 60
+            return (CHERY_DEBUG_INTERVAL if self.entry.data["mode"] == "chery_sdk" else DEBUG_INTERVAL) * 60
         return self.normal_seconds
 
     def _remember_snapshot(self, values):

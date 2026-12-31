@@ -32,4 +32,6 @@ class VehicleTracker(VehicleEntity, TrackerEntity):
     def extra_state_attributes(self):
         return {"data_status": getattr(self.coordinator, "status", "未知"),
                 "cached_snapshot": getattr(self.coordinator, "snapshot_cached", False),
-                "last_successful_read": (self.coordinator.data or {}).get("fetched_time")}
+                "last_successful_read": (self.coordinator.data or {}).get("fetched_time"),
+                "vehicle_report_time": (self.coordinator.data or {}).get("source_time"),
+                "effective_interval_minutes": self.coordinator.interval_seconds // 60}

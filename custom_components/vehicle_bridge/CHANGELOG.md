@@ -1,3 +1,8 @@
+## 0.4.0b12 (pre-release)
+
+- Chery only: opt-in 5-minute full snapshot refresh for 30 minutes, then restore the configured normal interval (minimum 30 minutes). Geely retains its previous 10-minute debug mode. No new route, wake, login, or control action; existing cache, authorization recovery and 429 backoff remain.
+- Tracker includes cloud snapshot report timestamp (not a dedicated GPS timestamp), last successful read, cache indication and effective interval. Actual location cadence must be verified on the owner vehicle.
+
 ## 0.4.0b11 (pre-release)
 
 - Chery engine: show known stale, cached or unverifiable-time observations as 熄火（上次上报） / 运行（上次上报）. A contradictory positive speed and stopped code stays 待核实 even in cached or stale data; unknown codes remain unavailable. Expose report freshness independently of conflict/cache assessment, with explicit Chinese explanations and timestamps.
